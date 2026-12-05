@@ -1,5 +1,6 @@
 package com.svivanrilski.svirerp.membership;
 
+import com.svivanrilski.svirerp.zeffyintegration.ZeffyMembershipReconciliationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -23,6 +24,7 @@ public class MembershipController {
 
     private final MembershipService service;
     private final MemberImportService importService;
+    private final ZeffyMembershipReconciliationService zeffyMembershipReconciliationService;
 
     // ── MembershipType ──────────────────────────────────────────────────────
 
@@ -58,8 +60,9 @@ public class MembershipController {
     public Page<Member> listMembers(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) UUID membershipTypeId,
+            @RequestParam(required = false) String email,
             Pageable pageable) {
-        return service.findAllMembers(status, membershipTypeId, pageable);
+        return service.findAllMembers(status, membershipTypeId, email, pageable);
     }
 
     @GetMapping("/api/members/summary")
@@ -96,10 +99,15 @@ public class MembershipController {
 
     /** Manual re-run of tier computation for every member in the org — tier can go stale purely
      *  from time passing (a qualifying payment ages past its 1-year window with no new payment
-     *  event), so this doesn't require a new Zeffy import to catch up. */
+     *  event), so this does not depend on a new external payment event to catch up. */
     @PostMapping("/api/members/recompute-tiers")
     public RecomputeTiersResult recomputeTiers() {
         return new RecomputeTiersResult(service.recomputeAllTiers());
+    }
+
+    @PostMapping("/api/members/rebuild-from-zeffy")
+    public ZeffyMembershipReconciliationService.RebuildResult rebuildFromZeffy() {
+        return zeffyMembershipReconciliationService.rebuild();
     }
 
     public record RecomputeTiersResult(int membersProcessed) {

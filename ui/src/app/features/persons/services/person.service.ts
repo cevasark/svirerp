@@ -1,15 +1,18 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable } from '@angular/core';
 import { HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { Person } from '../../../core/models/domain.model';
+import { Person, PersonOverview } from '../../../core/models/domain.model';
+import { Page, PageParams } from '../../../core/models/api.model';
 import { ResourceService } from '../../../core/services/resource.service';
-import { ENVIRONMENT } from '../../../core/tokens/environment.token';
-import { PersonImportResult } from '../../../core/models/api.model';
+
+export interface PersonFilter {
+  name?: string;
+  email?: string;
+  membershipTypeId?: string | null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class PersonService extends ResourceService<Person> {
-  private readonly apiEnv = inject(ENVIRONMENT);
-
   constructor() {
     super('persons');
   }
@@ -21,21 +24,12 @@ export class PersonService extends ResourceService<Person> {
     return this.http.get<Person[]>(this.endpoint('/search'), { params });
   }
 
-  /** Imports a Zeffy contacts export — catches the free ($0) "Follower" registrations that never
-   *  show up in a Zeffy Transactions import, since they never produced a financial transaction. */
-  downloadImportTemplate(): Observable<Blob> {
-    return this.http.get(
-      `${this.apiEnv.apiUrl}/persons/import-template`,
-      { responseType: 'blob' },
-    );
-  }
-
-  importPeople(file: File): Observable<PersonImportResult> {
-    const formData = new FormData();
-    formData.append('file', file);
-    return this.http.post<PersonImportResult>(
-      `${this.apiEnv.apiUrl}/persons/import`,
-      formData,
-    );
+  getOverviewPage(params: PageParams, filter?: PersonFilter): Observable<Page<PersonOverview>> {
+    let query = new HttpParams().set('page', params.page).set('size', params.size);
+    if (params.sort) query = query.set('sort', params.sort);
+    if (filter?.name && filter.name.trim()) query = query.set('name', filter.name.trim());
+    if (filter?.email && filter.email.trim()) query = query.set('email', filter.email.trim());
+    if (filter?.membershipTypeId) query = query.set('membershipTypeId', filter.membershipTypeId);
+    return this.http.get<Page<PersonOverview>>(this.endpoint('/overview'), { params: query });
   }
 }

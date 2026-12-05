@@ -40,21 +40,6 @@ export interface MemberImportRowError {
   message: string;
 }
 
-/** Response shape of POST /api/persons/import — imports a Zeffy contacts
- * export, enrolling anyone not already in the system as an active/inactive Follower. Rows whose
- * email already matches an existing Person are skipped, not updated. */
-export interface PersonImportResult {
-  created: number;
-  skippedExisting: number;
-  failed: PersonImportRowError[];
-}
-
-export interface PersonImportRowError {
-  rowNumber: number;
-  email: string | null;
-  message: string;
-}
-
 /** Response shape of GET/PUT /api/settings — admin-only runtime config. `value`
  * is always null for SECRET settings; `hasValue` tells the UI whether one is
  * configured without ever exposing it. */
@@ -66,49 +51,132 @@ export interface AppSetting {
   hasValue: boolean;
 }
 
-/** Response shape of GET /api/zeffy-imports/{batchId}/summary — a synthesized preview
- * projection, not a persisted entity. */
-export interface ZeffyImportSummary {
-  batchId: string;
-  totalRows: number;
-  readyCount: number;
-  duplicateCount: number;
-  skippedStatusCount: number;
-  unmappedCampaignCount: number;
-  errorCount: number;
-  committedCount: number;
-  newPersonCount: number;
-  newMemberCount: number;
-  totalAmountReady: number;
-  unmappedCampaignTitles: string[];
+export interface ZeffySyncRun {
+  id: string;
+  syncType: 'CAMPAIGNS' | 'PAYMENTS' | 'CONTACTS';
+  status: 'RUNNING' | 'COMPLETED' | 'PARTIAL' | 'FAILED';
+  triggerType: 'MANUAL' | 'SCHEDULED';
+  initiatedBy?: string;
+  startedAt: string;
+  completedAt?: string;
+  requestedFrom?: string;
+  requestedTo?: string;
+  startingCursor?: string;
+  endingCursor?: string;
+  executionMode?: 'PREVIEW' | 'APPLY';
+  previewRunId?: string;
+  fetchedCount: number;
+  insertedCount: number;
+  updatedCount: number;
+  ignoredCount: number;
+  failedCount: number;
+  alreadyAppliedCount: number;
+  eligibleCount: number;
+  needsMappingCount: number;
+  needsReviewCount: number;
+  processedCount: number;
+  errorSummary?: string;
 }
 
-/** Response shape of POST /api/zeffy-imports/{batchId}/commit. */
-export interface ZeffyImportCommitResult {
-  batchId: string;
-  committed: number;
-  failed: number;
-  stillUnmappedCampaign: number;
+export interface ZeffyIntegrationStatus {
+  apiKeyConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  integrationMode: 'DISABLED' | 'RECORD_ONLY' | 'LIVE';
+  webhookPath: string;
+  campaignCount: number;
+  confirmedMappingCount: number;
+  contactCount: number;
+  contactsNeedingReview: number;
+  latestCampaignSync?: ZeffySyncRun;
+  latestPaymentPreview?: ZeffySyncRun;
+  latestPaymentSync?: ZeffySyncRun;
+  latestContactSync?: ZeffySyncRun;
 }
 
-/** Request body for POST /api/zeffy-campaign-mappings/bulk. */
+export interface ZeffyConfigurationRequest {
+  apiKey?: string;
+  webhookSigningSecret?: string;
+  validateApiKey: boolean;
+  integrationMode?: 'DISABLED' | 'RECORD_ONLY' | 'LIVE';
+}
+
+export interface ZeffyWebhookEventFilters {
+  eventType?: string;
+  status?: string;
+  resourceId?: string;
+  receivedFrom?: string;
+  receivedTo?: string;
+}
+
+export interface ZeffyConnectionTestResult {
+  connected: boolean;
+  testedAt: string;
+}
+
+export interface ZeffyCampaignSyncResult {
+  run: ZeffySyncRun;
+}
+
+export interface ZeffyContactSyncResult {
+  run: ZeffySyncRun;
+}
+
+export interface ZeffyPaymentSyncRequest {
+  mode: 'PREVIEW' | 'APPLY';
+  createdFrom?: string;
+  createdThrough?: string;
+  previewRunId?: string;
+}
+
+export interface ZeffyPaymentSyncResult {
+  run: ZeffySyncRun;
+}
+
+export interface ZeffyPaymentSyncItem {
+  id: string;
+  zeffyPaymentId: string;
+  zeffyPaymentRecordId?: string;
+  outcome: 'ELIGIBLE' | 'ALREADY_APPLIED' | 'PROCESSED' | 'IGNORED' | 'NEEDS_MAPPING'
+    | 'NEEDS_REVIEW' | 'CHANGED_AFTER_PREVIEW' | 'ERROR';
+  detail?: string;
+  payloadSha256: string;
+  observedAt: string;
+  amount?: number;
+  currency?: string;
+  campaignTitle?: string;
+  buyerEmail?: string;
+}
+
 export interface ZeffyCampaignMappingRequest {
-  campaignTitle: string;
-  fundId: string;
-  isMembershipPayment: boolean;
-}
-
-/** Response shape of POST /api/zeffy-imports/reprocess-membership-rows —
- *  the one-time backfill for Ticket rows whose campaign was flagged as a membership payment
- *  after they'd already committed. */
-export interface ReprocessMembershipResult {
-  rowsProcessed: number;
-  membersCreated: number;
+  action: 'APPLY' | 'IGNORE';
+  fundId?: string;
+  categoryAccountId?: string;
+  grantsMembershipCredit: boolean;
+  note?: string;
 }
 
 /** Response shape of POST /api/members/recompute-tiers. */
 export interface RecomputeTiersResult {
   membersProcessed: number;
+}
+
+/** Response shape of POST /api/members/rebuild-from-zeffy. */
+export interface ZeffyMembershipRebuildResult {
+  paymentsScanned: number;
+  peopleCreated: number;
+  membersCreated: number;
+  membershipPaymentsCreated: number;
+  membershipPaymentsUpdated: number;
+  membersRecomputed: number;
+  needsReview: number;
+}
+
+export interface ZeffyApplyPendingCorrectionsResult {
+  paymentsScanned: number;
+  correctionsApplied: number;
+  alreadyCorrected: number;
+  needsReview: number;
+  failed: number;
 }
 
 /** Response shape of GET /api/members/summary. Followers have no
@@ -143,3 +211,15 @@ export interface StripePriceInfo {
   currency?: string;
   alreadyMapped: boolean;
 }
+
+/** Response shape of GET /api/settings/users */
+export interface AppUserSummary {
+  id: string;
+  email: string;
+  name?: string | null;
+  provider: string;
+  lastLoginAt: string | null;
+  loginCount: number;
+  createdAt: string;
+}
+

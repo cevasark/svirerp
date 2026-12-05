@@ -1,13 +1,13 @@
 # Zeffy API and Webhook Integration Specification
 
-**Status:** Planning specification  
-**Date:** September 22, 2026  
-**Target application:** SVIR ERP, branch `zeffy-import-refactor`  
+**Status:** Living specification; Phases 1–4 and Phases 5A–5C implemented
+**Date:** September 24, 2026
+**Target application:** SVIR ERP, branch `zeffyAPI`
 **API contract reviewed:** Zeffy OpenAPI 1.0 supplied as `C:\Users\ZM\Downloads\api-1.json`, plus Zeffy's public API documentation
 
 ## 1. Purpose
 
-SVIR ERP currently receives Zeffy information through manually uploaded Contacts and Transactions spreadsheets. This integration will add direct Zeffy API access and signed webhook delivery while retaining the existing file imports as a controlled fallback.
+SVIR ERP will receive Zeffy information directly through authenticated API reads and signed webhook delivery. The former Zeffy Contacts and Transactions spreadsheet imports are removed as part of Phase 1; the unrelated application-owned Member CSV import remains available.
 
 The work is divided into five independently releasable phases:
 
@@ -19,7 +19,7 @@ The work is divided into five independently releasable phases:
 
 Each phase requires a separate implementation plan and explicit approval before application code is changed. Later phases depend on the acceptance criteria of the earlier phases.
 
-The integration must not create an independent set of church business rules. API, webhook, and spreadsheet inputs must eventually feed shared payment-processing logic so that equivalent Zeffy payments produce equivalent Person, membership, contribution, fund, account, and journal results.
+The integration must not create an independent set of church business rules. API synchronization and webhook events must feed shared payment-processing logic so that equivalent Zeffy payments produce equivalent Person, membership, contribution, fund, account, and journal results.
 
 ## 2. Goals
 
@@ -28,7 +28,7 @@ The integration will:
 - Receive new completed Zeffy payments without waiting for a spreadsheet export.
 - Authenticate inbound webhooks using Zeffy's documented signature scheme.
 - Keep a durable audit trail of every received event and every Zeffy payment considered by SVIR ERP.
-- Prevent duplicate accounting or membership effects across webhook retries, API synchronization, concurrent processing, and spreadsheet imports.
+- Prevent duplicate accounting or membership effects across webhook retries, API synchronization, concurrent processing, and reprocessing.
 - Synchronize Zeffy campaigns and identify them by immutable Zeffy IDs rather than mutable titles.
 - Require an explicit local mapping before a campaign can affect accounting or membership.
 - Use the original Zeffy payment date for accounting and membership.
@@ -48,7 +48,7 @@ Unless a later approved feature expands the scope, the integration will not:
 - Delete local Persons, Members, journal entries, or other historical records because Zeffy deleted a resource.
 - Modify manually entered membership contributions or journal entries. Staff deliberately maintain manual contributions, accounting, and membership separately.
 - Make Zeffy the master of all Person fields without an explicitly approved field-ownership policy.
-- Remove the existing CSV/XLSX imports during initial rollout.
+- Provide a second Zeffy spreadsheet-ingestion path alongside the API.
 - Introduce multi-organization behavior. The application remains one organization per installation.
 - Introduce new user roles. Existing authentication remains in effect: operational pages are available to authenticated users and integration credentials/settings are admin-only.
 
@@ -74,6 +74,7 @@ Unless a later approved feature expands the scope, the integration will not:
   - 20 requests per second
 - A `429` response includes `Retry-After`. The client must honor it and use bounded retry behavior.
 - Authenticated responses may include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`.
+- SVIR ERP deliberately applies a stricter global pace of one outbound Zeffy request per second. The same shared pacer applies to connection tests, all synchronization types, retries, and future API reads.
 
 ### 4.2 Webhooks
 
@@ -147,8 +148,6 @@ flowchart LR
     AC --> CS[Campaign/contact/payment sync]
     WI --> PP[Shared Zeffy payment processor]
     CS --> PP
-    FI[Spreadsheet fallback] --> IA[Import adapter]
-    IA --> PP
     PP --> CM[Campaign mapping]
     PP --> P[Person]
     PP --> M[Membership contribution and tier]
@@ -179,9 +178,9 @@ The existing `app_setting` and `SettingEncryptor` mechanism will store:
 |---|---|---|
 | `zeffy.api-key` | `SECRET` | Bearer key used for Zeffy API requests |
 | `zeffy.webhook-signing-secret` | `SECRET` | `whsec_...` key used for webhook verification |
-| `zeffy.integration-mode` | `STRING` | `DISABLED`, `RECORD_ONLY`, or `LIVE` |
-| `zeffy.last-campaign-sync-at` | `STRING` | Read-only operational timestamp maintained by the application |
-| `zeffy.last-payment-sync-at` | `STRING` | Read-only operational timestamp maintained by the application after successful historical synchronization |
+| `zeffy.integration-mode` | `STRING` | `DISABLED`, `RECORD_ONLY`, or `LIVE` event-processing mode |
+
+Synchronization timestamps, counts, checkpoints, outcomes, and errors are operational history. They must be stored in `zeffy_sync_run`, never in `app_setting`.
 
 The Zeffy API base URL is a server-side constant, not an editable production setting. Tests may inject a mock base URL.
 
@@ -195,7 +194,7 @@ Secret values must:
 
 ### 6.2 Integration modes
 
-- **DISABLED:** no API synchronization and no event processing. The webhook URL must not be configured in Zeffy while the endpoint is deliberately disabled, because non-2xx responses create retries.
+- **DISABLED:** no webhook event processing. Admin-initiated connection tests and API synchronization remain available so a new installation can be configured and populated before event processing is enabled. The webhook URL must not be configured in Zeffy while the endpoint is deliberately disabled, because non-2xx responses create retries.
 - **RECORD_ONLY:** signed webhooks are recorded and displayed but do not create domain records. This is the required initial production mode for Phase 2.
 - **LIVE:** supported events are recorded and eligible completed payments are applied automatically.
 
@@ -209,9 +208,10 @@ Settings → Zeffy will show:
 - Webhook secret configured/not configured
 - Integration mode
 - Webhook URL: `{origin}/api/webhooks/zeffy`
-- Latest successful API connection test
-- Latest campaign synchronization and result counts
-- Latest historical payment synchronization and result counts
+- Result of the current-session API connection test; connection tests are not persisted as settings
+- Latest campaign synchronization and result counts, derived from `zeffy_sync_run`
+- Paginated synchronization history, including failures
+- Latest historical payment synchronization and result counts when Phase 4 is implemented
 - Buttons for Test Connection and Sync Campaigns
 - Clear warnings before secret replacement or mode change
 
@@ -241,19 +241,33 @@ Campaign synchronization updates descriptive fields but never silently changes l
 
 ### 7.2 Campaign mapping
 
-The existing `zeffy_campaign_mapping` will evolve from title identity to Zeffy campaign-ID identity. It retains a title snapshot for display and migration compatibility.
+Campaign policy is stored with the synchronized `zeffy_campaign` record. The immutable Zeffy campaign ID is authoritative; title is descriptive and may change.
 
 Required local policy:
 
 - local Fund
-- income category Account or an approved default derived from purpose
+- required income category Account when action is `APPLY`
 - membership-credit flag
 - processing action: `APPLY` or `IGNORE`
 - optional explanatory note
 
-The Zeffy campaign ID is authoritative. Title is not a key because titles can change. Existing title-based mappings must be matched to synchronized campaigns and confirmed by an operator before automatic processing. Ambiguous or unmatched legacy mappings remain visible and do not apply automatically.
+Every policy must be explicitly confirmed by an operator before automatic processing. Suggestions derived from Zeffy type/category have no effect until confirmed. A rename updates descriptive fields without changing confirmed local policy.
 
-### 7.3 Webhook event
+### 7.3 Synchronization run
+
+`zeffy_sync_run` stores every manual or scheduled synchronization attempt:
+
+- run ID and synchronization type: `CAMPAIGNS`, `PAYMENTS`, or `CONTACTS`
+- status: `RUNNING`, `COMPLETED`, `PARTIAL`, or `FAILED`
+- trigger type and initiating user when available
+- start and completion timestamps
+- requested time range and starting/ending cursor where applicable
+- fetched, inserted, updated, ignored, and failed counts
+- sanitized/truncated error summary
+
+A run is inserted and committed before the first remote request. Completion or failure is committed independently so a remote or processing exception does not erase the audit record. Settings/status views derive the latest result from this history.
+
+### 7.4 Webhook event
 
 Stores one row per Zeffy event ID:
 
@@ -272,7 +286,7 @@ Stores one row per Zeffy event ID:
 
 Raw payload contains personal information. It must not be included in routine list responses or logs. A sanitized/detail endpoint may expose it only to the admin if operationally necessary.
 
-### 7.4 Zeffy payment record
+### 7.5 Zeffy payment record
 
 Stores one row per unique Zeffy payment ID, independent of webhook event IDs:
 
@@ -281,27 +295,21 @@ Stores one row per unique Zeffy payment ID, independent of webhook event IDs:
 - payment type, campaign ID/title snapshot, contact ID, buyer email/name snapshot
 - latest payload snapshot or controlled raw JSON
 - processing status and error/review reason
-- first-seen source: `WEBHOOK`, `API_SYNC`, or `FILE_IMPORT`
+- first-seen source: `WEBHOOK` or `API_SYNC`
 - first/last event and synchronization timestamps
 - links to Person, Member, MemberPayment, JournalEntry, and any later reversal/correction entries
 
 This is the business idempotency boundary. A new event may update the record, but only one initial application may create the original domain effects.
 
-### 7.5 Historical sync run
+### 7.6 Payment lifecycle audit (Phase 5A)
 
-Stores:
+`zeffy_payment_change` stores one immutable-current snapshot per lifecycle webhook event, including the change kind, normalized fields that changed, previous/current payload hashes, the fetched payment snapshot, an operator summary, and the event observation time. The snapshot is retained for recovery and audit but is not returned by the routine UI API.
 
-- run ID
-- requested created-from/created-through range
-- start/end timestamps
-- status: `RUNNING`, `COMPLETED`, `PARTIAL`, or `FAILED`
-- current cursor/checkpoint
-- fetched, duplicate, applied, needs-mapping, needs-review, and failed counts
-- last safe error message
+`zeffy_refund` and `zeffy_dispute` store stable external IDs, amount/currency/status, Zeffy creation time, the latest webhook that observed the record, and correction state. The nullable correction JournalEntry link is populated only by Phase 5B. Reprocessing the same event or observing the same refund/dispute again updates the existing record rather than creating a duplicate.
 
-### 7.6 Contact link (Phase 5)
+### 7.7 Contact synchronization record (Phase 5C)
 
-Maps unique `zeffy_contact_id` to Person. Email remains a matching aid but is not the durable external identity because an email can change.
+`zeffy_contact` stores one row per unique Zeffy contact ID and links it to the resolved Person. It retains the latest normalized contact details, contribution aggregate, donation count and dates, payload hash, processing outcome, first-seen source, synchronization timestamps, latest webhook, and deletion tombstone. Email remains a matching aid but is not the durable external identity because an email can change.
 
 ## 8. Cross-cutting business rules
 
@@ -324,7 +332,7 @@ Maps unique `zeffy_contact_id` to Person. Email remains a matching aid but is no
 - A payment with no active mapping is recorded as `NEEDS_MAPPING` and creates no Person, MemberPayment, or JournalEntry.
 - Mapping changes affect unprocessed/reprocessed records. They do not silently rewrite already-posted accounting.
 - Correcting an applied payment requires an explicit correction/reversal operation and an audit link.
-- Existing mapping behavior must be preserved during migration until the operator confirms the Zeffy campaign-ID match.
+- Campaign type/category suggestions remain advisory until the operator confirms policy.
 
 ### 8.3 Payment eligibility
 
@@ -361,19 +369,21 @@ One Payment can contain multiple line items. The initial rule is:
 ### 8.6 Membership
 
 - Campaign mapping decides whether a payment grants membership credit.
-- The current spreadsheet behavior should seed mapping suggestions: donation/membership campaigns may suggest membership credit; event/ticket/shop/auction/raffle campaigns should default to no membership credit. The operator must confirm the mapping before LIVE processing.
+- A `donation_form` campaign may suggest membership credit; ticketing campaigns default to no membership credit. The operator must confirm every policy before LIVE processing.
 - A membership-credit payment finds or creates the Person and Follower Member, creates a completed `MemberPayment`, and recomputes the tier.
 - Non-membership payments do not create Member or MemberPayment records.
 - MemberPayment amount and date use the Zeffy payment amount and original date.
 - `transactionRef` contains the Zeffy payment ID; the integration payment record remains the stronger uniqueness guarantee.
-- Existing tier rules remain:
+- Membership period rules are:
   - each individual payment of at least $150 creates one membership year;
   - at least $1,000 selects Benefactor, otherwise Member;
-  - on-time renewals chain from the existing expiry;
+  - a same-tier renewal received during an active period chains from the existing paid-through date;
   - renewals after lapse start from the new payment date;
-  - the latest qualifying payment determines the tier;
+  - a lower-tier payment made while a higher tier is active is queued after the active tier expires and cannot downgrade it early;
+  - a higher-tier payment takes effect immediately and expires one year after the prior paid-through date;
+  - payment periods are stored on the integration-owned `MemberPayment` rows so a queued lower tier can take effect after a higher tier expires;
   - lapsed Members/Benefactors retain tier and become inactive;
-  - sub-$150 payment history yields active, nonexpiring Follower.
+  - sub-$150 payment history yields an active, nonexpiring Follower and never shortens an unexpired paid tier.
 - Free Followers created without a payment remain active until explicitly changed. Recompute All must preserve this confirmed rule.
 - A later phase must explicitly decide whether automated recomputation preserves a manually suspended status.
 - Manual MemberPayment changes intentionally do not synchronize accounting or trigger automatic tier recomputation.
@@ -408,22 +418,24 @@ An admin can:
 - Save the encrypted webhook signing secret in preparation for Phase 2.
 - Test the API connection using a minimal authenticated read.
 - Synchronize all campaigns using `limit=100` and cursor pagination.
-- See last synchronization time and counts: fetched, inserted, updated, archived/deleted, and failed.
+- See every synchronization attempt and its status, timestamps, initiating user, and fetched/inserted/updated/ignored/failed counts.
 - Review campaigns and configure Fund, income Account, membership-credit flag, and APPLY/IGNORE action.
-- See suggested mappings derived from Zeffy campaign category, clearly marked as suggestions until saved.
-- See legacy title-based mappings and associate them with synchronized campaign IDs.
+- See suggested mappings derived from Zeffy campaign type, clearly marked as suggestions until saved.
+- Use the immutable Zeffy campaign ID as policy identity; campaign title changes do not affect policy.
 
 ### 9.2 API behavior
 
-Proposed internal endpoints:
+Phase 1 internal endpoints:
 
 - `GET /api/settings/zeffy/status`
+- `PUT /api/settings/zeffy/configuration`
 - `POST /api/settings/zeffy/test-connection`
 - `POST /api/settings/zeffy/sync-campaigns`
+- `GET /api/settings/zeffy/sync-runs`
 - `GET /api/zeffy-campaigns`
 - `PUT /api/zeffy-campaigns/{campaignId}/mapping`
 
-Settings endpoints are admin-only. Existing generic secret-setting APIs may be reused internally, but dedicated DTOs should prevent accidental exposure and make validation clear.
+Settings endpoints are admin-only. Dedicated request/response DTOs prevent secret exposure and keep validation explicit.
 
 ### 9.3 Failure handling
 
@@ -431,6 +443,7 @@ Settings endpoints are admin-only. Existing generic secret-setting APIs may be r
 - `429`: honor `Retry-After`; show a retryable error without busy-looping.
 - Network/5xx: bounded retry for idempotent GET requests, then show failure.
 - A failed synchronization does not delete or invalidate previously synced campaigns/mappings.
+- Every attempted synchronization reaches a durable `COMPLETED`, `PARTIAL`, or `FAILED` run status unless the database itself is unavailable.
 - A campaign absent from one sync is not immediately deleted locally. Use Zeffy's archived/deleted fields when available and preserve mapping history.
 
 ### 9.4 Acceptance criteria
@@ -440,14 +453,15 @@ Settings endpoints are admin-only. Existing generic secret-setting APIs may be r
 - More than 100 campaigns synchronize across pages without duplicates.
 - Repeated synchronization is idempotent.
 - Campaign rename updates display text without losing the local mapping.
-- Existing title mappings remain intact until explicitly associated.
+- Campaign synchronization history includes successful, partial, and failed runs and is not stored in `app_setting`.
+- The former Zeffy Contacts and Transactions spreadsheet-import code and tables are removed.
 - No Person, MemberPayment, or JournalEntry is created in Phase 1.
 
 ## 10. Phase 2 — Secure webhook inbox
 
 ### 10.1 Functional behavior
 
-Phase 2 adds `POST /api/webhooks/zeffy` and runs in RECORD_ONLY mode initially.
+Phase 2 adds `POST /api/webhooks/zeffy` and runs in RECORD_ONLY mode initially. The production URL is `https://svirerp.svivanrilski.com/api/webhooks/zeffy`.
 
 The endpoint:
 
@@ -458,6 +472,8 @@ The endpoint:
 5. Returns `2xx` after the record is durable.
 
 The Finance → Zeffy area will display webhook events with filters for type, status, payment ID, and received date. It will not expose raw payloads in the list.
+
+The implemented receiver limits bodies to 1 MiB. `DISABLED` or a missing signing secret returns `503`; signature/envelope failures return `400`; oversized bodies return `413`; a durable new or duplicate receipt returns `200`. Raw payloads are retained for recovery and later processing phases but have no application UI or API exposure in Phase 2.
 
 ### 10.2 Security configuration
 
@@ -480,6 +496,10 @@ The Finance → Zeffy area will display webhook events with filters for type, st
 - RECORD_ONLY mode cannot create Person, membership, or finance records.
 
 ## 11. Phase 3 — Apply completed payments
+
+Implementation: migration V56 and the LIVE processing path implement this phase. LIVE activation
+requires configured credentials, a successful connection check, synchronized campaigns, and
+confirmed policies for every current non-archived campaign. Historical API ingestion remains Phase 4.
 
 ### 11.1 Functional behavior
 
@@ -527,6 +547,11 @@ An operator can view the payment, mapping decision, linked local records, error/
 
 ## 12. Phase 4 — Historical API synchronization
 
+Implementation: migration V57 and the admin historical-payment workflow implement this phase. The
+workflow uses the same API key, global one-request-per-second pacer, campaign mappings, identity
+rules, and payment application transaction as live webhook processing. It introduces no CSV or
+spreadsheet fallback and no additional secret or application setting.
+
 ### 12.1 Functional behavior
 
 An admin can start a historical sync with a required created-from date and optional created-through date. The sync requests:
@@ -552,14 +577,35 @@ Before application, the first production historical run should support a preview
 
 Execution can then apply eligible records. A partial failure records the cursor and per-payment outcomes. Re-running the same date range is safe because payment IDs are unique.
 
-### 12.3 Spreadsheet coexistence
+The admin workflow is exposed under Settings > Zeffy and through these admin endpoints:
 
-- Spreadsheet import remains available as fallback during rollout.
-- Before historical API application, compare a sample of spreadsheet `transaction_id` values with API Payment IDs.
-- If IDs are identical, migrate/import them into the central Zeffy payment uniqueness table before enabling LIVE mode.
-- If IDs differ, establish an explicit crosswalk or choose a historical cutoff that cannot overlap already imported data.
-- Never assume the two identifier formats match without evidence.
-- The duplicate-at-commit weakness in the current spreadsheet workflow must be corrected before both ingestion paths can safely run concurrently.
+- `POST /api/settings/zeffy/sync-payments` with `mode: PREVIEW`, required `createdFrom`, and optional
+  inclusive `createdThrough`
+- `POST /api/settings/zeffy/sync-payments` with `mode: APPLY` and the approved `previewRunId`
+- `GET /api/settings/zeffy/sync-runs/{runId}/payment-results` for paginated per-payment outcomes
+
+Calendar boundaries are interpreted in `America/Chicago`. A through date includes its final whole
+second. If it is omitted, Zeffy's request has no upper date filter. Apply refetches the preview's
+same range and compares each payload hash with the stored preview. A new, missing, or changed
+payment is recorded as `CHANGED_AFTER_PREVIEW` and is not applied; the admin must run a fresh
+preview. Only a successfully completed preview can be applied.
+
+Preview may insert or refresh `zeffy_payment` integration snapshots, but it cannot create or alter a
+Person, Member, MemberPayment, JournalEntry, or membership tier. Apply re-evaluates current campaign
+mappings and person identity before creating domain records. `zeffy_payment.zeffy_payment_id` remains
+the idempotency boundary shared with webhooks, so an already applied payment is reported as
+`ALREADY_APPLIED`.
+
+Each API page is fetched with `limit=100` and the shared request pacer. Run counts and the ending
+cursor are checkpointed after every page. Each fetched payment has a durable result containing its
+outcome and preview hash. An interrupted or failed run remains in history; recovery is a new preview
+of the same range, which is safe because applied payment IDs are unique.
+
+### 12.3 API-only ingestion
+
+- Historical Zeffy data is loaded through the API; there is no Zeffy spreadsheet fallback.
+- Re-running the same date range is safe because the Zeffy payment ID is the business idempotency key.
+- Operational recovery uses a new or resumed API synchronization run with a durable checkpoint and per-payment outcomes.
 
 ### 12.4 Acceptance criteria
 
@@ -568,9 +614,15 @@ Execution can then apply eligible records. A partial failure records the cursor 
 - Date boundaries and Chicago date conversion are tested.
 - Counts reconcile to stored payment outcomes.
 - A webhook arriving during sync cannot duplicate the same payment.
-- Existing spreadsheet-derived records are not duplicated.
+- A clean installation can be populated without spreadsheet uploads.
 
 ## 13. Phase 5 — Updates, refunds, disputes, and contacts
+
+Phase 5 is delivered in three bounded parts:
+
+- **Phase 5A — payment lifecycle audit (implemented):** process payment-created, updated, and deleted events; fetch the authoritative current Payment for ID-only updates; retain normalized changes, refunds, disputes, and deletion tombstones; and place material cases in operator review. This phase makes no accounting or membership corrections.
+- **Phase 5B — payment corrections (implemented):** post idempotent refund, lost-dispute, and payment-amount corrections using the approved rules below.
+- **Phase 5C — contact synchronization (implemented):** maintain stable Zeffy contact records, synchronize Persons/Followers through API and webhook ingestion, and expose Zeffy details on the existing People page.
 
 ### 13.1 Payment updates
 
@@ -587,20 +639,42 @@ Supported changes should eventually include:
 
 No update may directly edit a posted JournalEntry. Financial corrections require linked reversing or reclassification entries dated according to an approved accounting policy.
 
-### 13.2 Refund and dispute policy requiring confirmation
-
-The following proposed policy must be reviewed before implementation:
+### 13.2 Approved refund and dispute policy
 
 - Full succeeded refund: create a full reversing journal entry, mark the integration-owned MemberPayment refunded, and recompute the affected membership from remaining completed payments.
-- Partial succeeded refund: create a partial reversing journal entry and record the refund independently. Whether membership credit is reduced to the net amount is an open business decision.
+- Partial succeeded refund: create a partial reversing journal entry, retain the refund independently, reduce the integration-owned membership contribution to the net retained payment amount, and recompute the affected membership.
 - Failed/pending refund: record it but do not reverse accounting until succeeded.
-- Dispute opened: record and alert; do not reverse immediately unless church accounting policy requires it.
-- Dispute lost: create an explicit reversal/correction.
+- Dispute opened/`needs_response`: record and alert; do not reverse accounting.
+- Dispute lost: automatically create an explicit reversal/correction.
 - Dispute won: clear the alert without financial reversal.
 - A reversal must retain the original Fund and link to the original journal/payment record.
+- Refund and lost-dispute correction entries use the original Zeffy payment date.
 - Manual payments/contributions remain outside automatic Zeffy correction logic.
+- An increase to an applied payment amount creates a linked adjusting income entry for the difference.
+- A decrease to an applied payment amount creates a linked reversing entry for the difference.
+- Eligible-amount-only, status, currency, campaign, contact, and deletion changes remain review cases because no automatic reclassification rule has been approved.
+- If an already-corrected refund changes amount/status, or an already-corrected lost dispute changes status, the posted correction is preserved and the record returns to `NEEDS_REVIEW`.
+
+Phase 5A records succeeded refunds and lost disputes as `AWAITING_CORRECTION`; Phase 5B is responsible for posting the linked correction exactly once. If cumulative succeeded refunds exceed the original payment, the record becomes `NEEDS_REVIEW` and no correction is posted automatically.
 
 Membership-chain consequences can be significant: reducing or removing an old qualifying payment may change later chained periods. This must have dedicated tests and operator-visible before/after results.
+
+Phase 5B corrections run automatically inside the lifecycle transaction after the authoritative
+Payment is fetched. The original posted journal entry is never changed. Each nonzero correction is
+a new posted `adjusting` or `reversing` journal entry linked through
+`journal_entry.corrects_journal_entry_id`. The correction copies the original accounts, Fund,
+payer, category, and Zeffy payment method and uses the original payment date.
+
+After all safe financial corrections for a payment are posted, the integration-owned contribution
+is set to the current Zeffy amount less corrected succeeded refunds and corrected lost disputes. A
+zero retained amount marks it `refunded`; a positive retained amount remains `completed`. The full
+membership timeline is then recomputed. Refund, dispute, and amount-change audit records retain the
+correction journal link, correction time, and an operator-facing membership before/after summary.
+
+Finance → Zeffy Webhook Events includes **Apply Pending Corrections** for Phase 5A backlog and
+recoverable retries. `POST /api/zeffy-webhook-events/corrections/apply-pending` processes one locked
+payment per transaction, uses only local data, makes no Zeffy API calls, and reports applied,
+already-corrected, needs-review, and failed counts.
 
 ### 13.3 Payment deletion
 
@@ -613,21 +687,48 @@ Membership-chain consequences can be significant: reducing or removing an old qu
 
 - `contact.created` contains the full Contact and can be processed directly.
 - `contact.updated` carries an ID and requires `GET /api/v1/contacts/{id}`.
-- `contact.deleted` tombstones the link and never deletes Person.
-- Stable contact ID is stored in `zeffy_contact_link`.
-- Initial match uses existing link, then unique normalized email.
-- New Zeffy contacts may create Person plus active free Follower, preserving the confirmed free-Follower rule.
-- Existing Persons should initially be enriched only in blank fields.
+- `contact.deleted` tombstones the `zeffy_contact` row and never deletes its Person or membership.
+- Stable contact ID is stored in `zeffy_contact` and is used before mutable email during later contact, payment, and membership-rebuild processing.
+- Initial resolution uses the existing contact link, then a Person already linked to one of the contact's payments, then a unique normalized email.
+- If no match exists and usable name data is present, the synchronization creates a Person. Missing or ambiguous identity data produces `NEEDS_REVIEW` without guessing or merging Persons.
+- Every resolved Zeffy contact receives an active Follower baseline with `emailOptIn=true`, including contacts with no payments, only zero-dollar payments, or positive non-membership donations.
+- An existing Member or Benefactor tier is preserved. Qualifying membership payments remain responsible for upgrades and membership dates; the aggregate contribution total on the contact is informational and does not grant a tier.
+- Existing Persons are enriched only in blank name, email, phone, and address fields.
 - Email changes that conflict with another Person require review.
 - The supplied Contact schema does not expose an explicit unsubscribe/communication-preference field. The integration must not infer opt-out status from absent fields.
+- **Sync Contacts** in Settings calls `POST /api/settings/zeffy/sync-contacts`, reads up to 100 contacts per page, and uses the integration-wide one-request-per-second API pacer. Every run and its cursor/counts are retained in `zeffy_sync_run`; rerunning is idempotent by Zeffy contact ID.
+- Contact webhooks and full synchronization use the same application logic. An API `404` for an update is treated as a deletion tombstone.
+- The existing **People** page remains the contact operator view. It displays local membership plus linked Zeffy status, aggregate contribution, donation count and contribution dates, with full linked-contact details in the existing person dialog. No separate Finance → Zeffy Contacts page is created.
 - Bidirectional ERP-to-Zeffy contact writes require a separate approved specification.
 
-### 13.5 Acceptance criteria
+### 13.5 Membership rebuild from synchronized payments
+
+The Members page provides **Rebuild from Zeffy** for a clean installation, recovery, and explicit reconciliation. It operates only on local `zeffy_payment` rows and does not make API calls, consume Zeffy quota, or create accounting entries.
+
+The rebuild:
+
+- selects nondeleted succeeded payments whose current confirmed campaign mapping is `APPLY` with membership credit enabled;
+- processes payments by original Zeffy timestamp ascending, with Zeffy payment ID as the deterministic tie-breaker;
+- matches an existing linked Person first, then a unique normalized email, and creates a Person only when email and name are sufficient and unambiguous;
+- creates a missing active Follower Member with `emailOptIn=true`;
+- creates or repairs exactly one completed `MemberPayment` identified by payment method `zeffy` and the Zeffy payment ID;
+- recomputes every affected member from their complete completed-payment history and persists each payment's assigned membership period;
+- is idempotent when run repeatedly;
+- reports scanned, created, updated, recomputed, and needs-review counts;
+- leaves ambiguous identity, duplicate contribution, invalid amount/date, and refund-lifecycle cases for review.
+
+The endpoint is `POST /api/members/rebuild-from-zeffy`. A confirmation dialog explains the scope before the operation begins.
+
+### 13.6 Acceptance criteria
 
 - Updated/deleted ID references are fetched or tombstoned correctly.
 - Fetch `401`, `404`, `429`, network, and 5xx outcomes are distinguishable and retryable where appropriate.
 - Refund application is idempotent by refund ID.
+- Lost-dispute application is idempotent by dispute ID.
+- Payment amount corrections are idempotent by lifecycle change/event ID.
 - Corrections preserve Fund/account attribution and link to originals.
+- Partial/full corrections update integration-owned membership contributions and recompute all later periods.
+- Re-running pending corrections cannot create another journal entry for a corrected item.
 - Contacts are not duplicated when email changes after a stable contact link exists.
 - Contact deletion never cascades into church records.
 
@@ -720,8 +821,8 @@ Use a MySQL/MariaDB-compatible test database for:
 - atomic rollback across Person/MemberPayment/JournalEntry creation
 - status transitions and row locking
 - fund/account report attribution
-- migration of legacy title mappings
 - resume/restart of historical sync
+- durable synchronization-run completion and failure history
 
 ### 17.3 Controller/security tests
 
@@ -764,17 +865,18 @@ DTO parsing should ignore unknown additive fields while validating required fiel
 ## 18. Rollout plan
 
 1. Apply Phase 1 migrations and configure/test API key.
-2. Synchronize campaigns and reconcile all legacy title mappings to IDs.
+2. Synchronize campaigns and confirm each active campaign policy.
 3. Deploy Phase 2 in RECORD_ONLY mode.
 4. Configure the Zeffy webhook URL and signing secret.
 5. Observe real events and build sanitized fixtures; verify amounts, donor tips, IDs, item totals, categories, timestamps, and signature behavior.
-6. Compare live Payment IDs with spreadsheet transaction IDs.
-7. Complete mappings and reconcile any historical overlap.
+6. Validate live Payment IDs, amounts, timestamps, and campaign association against Zeffy.
+7. Complete mappings and review all recorded events.
 8. Enable Phase 3 LIVE mode for completed payments.
 9. Monitor and reconcile against Zeffy daily during an initial observation period.
 10. Run Phase 4 historical preview, approve its range, then execute.
-11. Implement Phase 5 policies only after refund/dispute/contact ownership decisions are approved.
-12. Retain file import fallback until two or more successful accounting reconciliation periods confirm API/webhook completeness.
+11. Deploy Phase 5A lifecycle audit and Phase 5B corrections.
+12. Deploy Phase 5C, run **Sync Contacts**, review unresolved contacts on the People page, and enable the contact webhook events in LIVE mode.
+13. Continue API/webhook reconciliation until two or more accounting periods confirm completeness.
 
 Rollback from LIVE means changing to RECORD_ONLY. It must stop new domain application without discarding received events. Re-enabling LIVE may process the backlog through explicit operator action after mappings and configuration are verified.
 
@@ -785,8 +887,15 @@ Rollback from LIVE means changing to RECORD_ONLY. It must stop new domain applic
 - The installation represents exactly one church organization. Domain and integration records belong to it implicitly; they do not carry organization foreign keys and APIs do not accept organization IDs.
 - All authenticated operational users currently share access; Settings is local-admin-only.
 - Free Followers remain active until explicitly changed.
+- Refund and lost-dispute corrections use the original payment date.
+- Partial refunds reduce an integration-owned membership contribution to the net retained amount and trigger tier recomputation.
+- Lost disputes create automatic corrections; opened disputes only create review work, and won disputes require no correction.
+- Valid new Zeffy contacts create a Person and active free Follower. Email opt-in defaults to true under the organization's confirmed policy.
 - Manual membership contributions, accounting records, and membership recalculation are deliberately maintained separately by staff.
-- Failed spreadsheet imports are corrected by reuploading rather than reopening a partial file batch.
+- Zeffy Contacts and Transactions spreadsheet imports are removed; the generic Member CSV import remains.
+- Synchronization history belongs in `zeffy_sync_run`, not `app_setting`.
+- All outbound Zeffy API requests are globally paced at one request per second.
+- Phase 2 retains verified raw webhook payloads for recovery without exposing them through the application UI or API. They remain stored until an explicit retention/redaction policy is approved.
 - Existing payment tier thresholds and renewal chaining remain in effect.
 - Posted accounting corrections use new entries rather than editing posted entries.
 
@@ -794,7 +903,6 @@ Rollback from LIVE means changing to RECORD_ONLY. It must stop new domain applic
 
 - API Payment ID is stable and globally unique within the Zeffy organization.
 - Webhook and API representations of the same payment use the same ID.
-- Spreadsheet transaction ID may equal API Payment ID, but this is explicitly unconfirmed.
 - Payment `amount` is the church's amount and excludes Zeffy's optional donor tip.
 - One campaign mapping can classify the whole payment.
 - API timestamps represent the authoritative transaction time.
@@ -810,14 +918,10 @@ These must be answered before their affected phase is implemented:
 2. Should automated payment recomputation preserve a manually suspended membership?
 3. Which income Account should each campaign use, and should the mapping always require explicit Account selection?
 4. How should payments with multiple materially different line items be allocated if one Fund/account is insufficient?
-5. Does a partial refund reduce membership credit to the net payment amount? If so, how should later chained renewals be recalculated and presented?
-6. When should a dispute affect accounting: when opened, only when lost, or through a manual treasurer decision?
-7. Which date should refund/reversal journal entries use: refund date, original payment date, or current accounting date?
-8. Should contact-created events automatically enroll every new Zeffy contact as an active Follower, matching the current Contacts file import?
-9. Which Person fields may Zeffy update when local values already exist?
-10. Who may view raw webhook payloads containing donor information?
-11. How long should raw payloads be retained?
-12. What historical cutoff/range should the first API synchronization use?
+5. Which Person fields may Zeffy update when local values already exist beyond filling blank values?
+6. If application-level raw-payload access is added later, which administrative users may use it?
+7. What eventual retention/redaction period should replace Phase 2's indefinite recovery retention?
+8. What historical cutoff/range should the first API synchronization use?
 
 ## 21. Definition of completion
 
@@ -826,7 +930,7 @@ The overall integration is complete when:
 - Credentials and mode can be managed securely.
 - Campaigns synchronize and mappings survive rename/reload.
 - Webhooks are signature-verified, durably recorded, and event-idempotent.
-- Completed payments are payment-idempotent across webhook, API, reprocessing, and files.
+- Completed payments are payment-idempotent across webhook, API synchronization, and reprocessing.
 - Eligible payments produce correct Person, membership, Fund, Account, and balanced journal effects atomically.
 - Historical synchronization is paginated, rate-limit-aware, auditable, and restart-safe.
 - Approved refund/dispute/contact policies are implemented without deleting history.

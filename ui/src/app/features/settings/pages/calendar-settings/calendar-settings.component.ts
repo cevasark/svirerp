@@ -12,7 +12,6 @@ import { SettingsService } from '../../services/settings.service';
 import { CalendarSettingsService } from '../../services/calendar-settings.service';
 import { NotificationService } from '../../../../core/services/notification.service';
 import { AppSetting } from '../../../../core/models/api.model';
-import { PageHeaderComponent } from '../../../../shared/components/page-header/page-header.component';
 
 /**
  * Reads/writes the calendar.* AppSetting rows (V35__add_calendar_sync_to_events.sql),
@@ -27,7 +26,6 @@ import { PageHeaderComponent } from '../../../../shared/components/page-header/p
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     FormsModule,
-    PageHeaderComponent,
     MatCardModule,
     MatFormFieldModule,
     MatInputModule,
@@ -36,10 +34,7 @@ import { PageHeaderComponent } from '../../../../shared/components/page-header/p
     MatIconModule,
   ],
   template: `
-    <div class="page-container">
-      <app-page-header
-        title="Calendar"
-        subtitle="Push events to the official and internal Google Calendars" />
+    <div class="tab-body">
 
       <mat-card class="setting-card">
         <mat-card-content>
@@ -153,6 +148,7 @@ import { PageHeaderComponent } from '../../../../shared/components/page-header/p
     </div>
   `,
   styles: [`
+    .tab-body { padding-top: 16px; }
     .setting-card { margin-bottom: 12px; }
     .section-title { margin: 0 0 8px; }
     .section-hint { font-size: 0.85em; color: rgba(0,0,0,.6); }

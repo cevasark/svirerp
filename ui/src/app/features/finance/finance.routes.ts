@@ -45,13 +45,6 @@ export const financeRoutes: Routes = [
           ),
       },
       {
-        path: 'zeffy-import',
-        loadComponent: () =>
-          import('./pages/zeffy-import-list/zeffy-import-list.component').then(
-            m => m.ZeffyImportListComponent,
-          ),
-      },
-      {
         path: 'stripe',
         loadComponent: () =>
           import('./pages/stripe-shell/stripe-shell.component').then(m => m.StripeShellComponent),
@@ -69,6 +62,28 @@ export const financeRoutes: Routes = [
             loadComponent: () =>
               import('./pages/stripe-mapping-list/stripe-mapping-list.component').then(
                 m => m.StripeMappingListComponent,
+              ),
+          },
+        ],
+      },
+      {
+        path: 'zeffy',
+        loadComponent: () =>
+          import('./pages/zeffy-shell/zeffy-shell.component').then(m => m.ZeffyShellComponent),
+        children: [
+          { path: '', redirectTo: 'campaigns', pathMatch: 'full' },
+          {
+            path: 'campaigns',
+            loadComponent: () =>
+              import('./pages/zeffy-campaign-list/zeffy-campaign-list.component').then(
+                m => m.ZeffyCampaignListComponent,
+              ),
+          },
+          {
+            path: 'webhook-events',
+            loadComponent: () =>
+              import('./pages/zeffy-webhook-event-list/zeffy-webhook-event-list.component').then(
+                m => m.ZeffyWebhookEventListComponent,
               ),
           },
         ],
@@ -103,12 +118,5 @@ export const financeRoutes: Routes = [
         ],
       },
     ],
-  },
-  {
-    path: 'zeffy-import/:batchId',
-    loadComponent: () =>
-      import('./pages/zeffy-import-detail/zeffy-import-detail.component').then(
-        m => m.ZeffyImportDetailComponent,
-      ),
   },
 ];

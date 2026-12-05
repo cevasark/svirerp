@@ -62,7 +62,7 @@ public class GoogleCalendarOAuthController {
                           HttpServletRequest request,
                           HttpServletResponse response) throws IOException {
         if (error != null) {
-            response.sendRedirect("/settings/calendar?calendar_error=" + UriUtils.encode(error, StandardCharsets.UTF_8));
+            response.sendRedirect("/settings/google/calendar?calendar_error=" + UriUtils.encode(error, StandardCharsets.UTF_8));
             return;
         }
 
@@ -86,15 +86,15 @@ public class GoogleCalendarOAuthController {
 
             String refreshToken = (String) tokenResponse.get("refresh_token");
             if (refreshToken == null) {
-                response.sendRedirect("/settings/calendar?calendar_error=no_refresh_token");
+                response.sendRedirect("/settings/google/calendar?calendar_error=no_refresh_token");
                 return;
             }
 
             settingService.updateValue("calendar.oauth.refresh-token", refreshToken);
 
-            response.sendRedirect("/settings/calendar?calendar_connected=true");
+            response.sendRedirect("/settings/google/calendar?calendar_connected=true");
         } catch (Exception e) {
-            response.sendRedirect("/settings/calendar?calendar_error=connect_failed");
+            response.sendRedirect("/settings/google/calendar?calendar_error=connect_failed");
         }
     }
 

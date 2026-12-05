@@ -9,29 +9,25 @@ import { MatTabsModule } from '@angular/material/tabs';
   imports: [RouterLink, RouterLinkActive, RouterOutlet, MatTabsModule],
   template: `
     <nav mat-tab-nav-bar [tabPanel]="tabPanel" class="settings-tabs">
-      <a mat-tab-link routerLink="general" routerLinkActive #generalActive="routerLinkActive"
-         [active]="generalActive.isActive">
-        General
-      </a>
       <a mat-tab-link routerLink="organization" routerLinkActive #orgActive="routerLinkActive"
          [active]="orgActive.isActive">
         Organization
       </a>
-      <a mat-tab-link routerLink="gmail" routerLinkActive #gmailActive="routerLinkActive"
-         [active]="gmailActive.isActive">
-        Gmail
+      <a mat-tab-link routerLink="users" routerLinkActive #usersActive="routerLinkActive"
+         [active]="usersActive.isActive">
+        Users
       </a>
-      <a mat-tab-link routerLink="calendar" routerLinkActive #calendarActive="routerLinkActive"
-         [active]="calendarActive.isActive">
-        Calendar
-      </a>
-      <a mat-tab-link routerLink="email" routerLinkActive #emailActive="routerLinkActive"
-         [active]="emailActive.isActive">
-        Email
+      <a mat-tab-link routerLink="google" routerLinkActive #googleActive="routerLinkActive"
+         [active]="googleActive.isActive">
+        Google
       </a>
       <a mat-tab-link routerLink="stripe" routerLinkActive #stripeActive="routerLinkActive"
          [active]="stripeActive.isActive">
         Stripe
+      </a>
+      <a mat-tab-link routerLink="zeffy" routerLinkActive #zeffyActive="routerLinkActive"
+         [active]="zeffyActive.isActive">
+        Zeffy
       </a>
     </nav>
     <mat-tab-nav-panel #tabPanel>

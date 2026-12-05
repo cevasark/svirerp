@@ -2,7 +2,9 @@ package com.svivanrilski.svirerp.membership;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.svivanrilski.svirerp.common.ResourceNotFoundException;
@@ -11,10 +13,15 @@ import com.svivanrilski.svirerp.person.PersonService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
@@ -73,10 +80,32 @@ public class MembershipService {
     // ── Member ───────────────────────────────────────────────────────────────
 
     public Page<Member> findAllMembers(String status, UUID membershipTypeId, Pageable pageable) {
+        return findAllMembers(status, membershipTypeId, null, pageable);
+    }
+
+    /**
+     * Lists members filtered (AND) by status, membership type and person email.
+     * Email uses the same wildcard rules as the People filter: '%' is appended
+     * to the input and any user-typed '%' acts as an additional wildcard.
+     */
+    public Page<Member> findAllMembers(String status, UUID membershipTypeId, String email, Pageable pageable) {
         if (status != null && !status.isBlank()) {
             validateMemberStatus(status);
         }
+        // totalPaid is a database formula: Hibernate orders by it before LIMIT/OFFSET.
+        // Equal amounts need a deterministic tie-breaker for amount-sorted pages.
+        if (pageable.getSort().getOrderFor("totalPaid") != null
+                && pageable.getSort().getOrderFor("id") == null) {
+            Sort sort = pageable.getSort().and(Sort.by("id"));
+            pageable = pageable.isPaged()
+                    ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort)
+                    : Pageable.unpaged(sort);
+        }
         boolean hasStatus = status != null && !status.isBlank();
+        if (email != null && !email.isBlank()) {
+            return memberRepo.findAll(
+                    MemberSpecifications.filter(status, membershipTypeId, email), pageable);
+        }
         if (hasStatus && membershipTypeId != null) {
             return memberRepo.findByStatusAndMembershipTypeId(status, membershipTypeId, pageable);
         }
@@ -92,6 +121,10 @@ public class MembershipService {
     public Member findMemberById(UUID id) {
         return memberRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Member", id));
+    }
+
+    public Optional<Member> findMemberByPersonIdIfExists(UUID personId) {
+        return memberRepo.findByPersonId(personId);
     }
 
     public record MemberSummary(
@@ -228,6 +261,58 @@ public class MembershipService {
                 .orElseThrow(() -> new ResourceNotFoundException("MemberPayment", id));
     }
 
+    public record ExternalPaymentUpsert(MemberPayment payment, boolean created) {
+    }
+
+    /** Creates or repairs the one membership contribution owned by a Zeffy payment. */
+    @Transactional
+    public ExternalPaymentUpsert upsertZeffyPayment(
+            UUID memberId, BigDecimal amount, LocalDate paymentDate,
+            OffsetDateTime sourceCreatedAt, String zeffyPaymentId, String campaignTitle) {
+        List<MemberPayment> matches = paymentRepo.findAllByPaymentMethodAndTransactionRef(
+                "zeffy", zeffyPaymentId);
+        if (matches.size() > 1) {
+            throw new IllegalStateException(
+                    "More than one membership payment references Zeffy payment " + zeffyPaymentId);
+        }
+
+        boolean created = matches.isEmpty();
+        MemberPayment payment = created ? new MemberPayment() : matches.getFirst();
+        payment.setMember(findMemberById(memberId));
+        payment.setAmount(amount);
+        payment.setPaymentDate(paymentDate);
+        payment.setSourceCreatedAt(sourceCreatedAt);
+        payment.setPaymentMethod("zeffy");
+        payment.setTransactionRef(zeffyPaymentId);
+        payment.setStatus("completed");
+        payment.setNotes("Paid via Zeffy — " + campaignTitle);
+        return new ExternalPaymentUpsert(paymentRepo.save(payment), created);
+    }
+
+    public record ZeffyMembershipCorrection(String summary) {
+    }
+
+    /** Applies the retained Zeffy amount and recomputes the complete membership timeline. */
+    @Transactional
+    public ZeffyMembershipCorrection applyZeffyCorrection(
+            UUID memberPaymentId, BigDecimal retainedAmount) {
+        if (retainedAmount == null || retainedAmount.signum() < 0) {
+            throw new IllegalArgumentException("Retained membership amount cannot be negative");
+        }
+        MemberPayment payment = findPaymentById(memberPaymentId);
+        if (!"zeffy".equals(payment.getPaymentMethod())) {
+            throw new IllegalArgumentException("Only an integration-owned Zeffy contribution can be corrected automatically");
+        }
+        Member member = payment.getMember();
+        String before = describeMembership(payment, member);
+        payment.setAmount(retainedAmount);
+        payment.setStatus(retainedAmount.signum() == 0 ? "refunded" : "completed");
+        paymentRepo.save(payment);
+        Member recomputed = recomputeTier(member.getId());
+        String after = describeMembership(payment, recomputed);
+        return new ZeffyMembershipCorrection(before + " -> " + after);
+    }
+
     @Transactional
     public MemberPayment createPayment(MemberPayment payment) {
         validatePaymentMethod(payment.getPaymentMethod());
@@ -260,8 +345,8 @@ public class MembershipService {
     }
 
     // ── Zeffy tier computation ──────────────────────────────────────────────
-    // See TierCalculator for the algorithm. MembershipType names below are the ones
-    // ZeffyImportService/recomputeTier resolve a computed tier name against.
+    // See TierCalculator for the algorithm. API payment processing and recomputeTier resolve a
+    // computed tier name against these MembershipType rows.
 
     private static final String[] ZEFFY_TIER_TYPES = {
         // name, canVote
@@ -302,11 +387,35 @@ public class MembershipService {
         Member member = findMemberById(memberId);
         ensureZeffyTierTypesSeeded();
 
-        List<TierCalculator.PaymentSnapshot> snapshots = paymentRepo
-                .findByMemberIdAndStatus(memberId, "completed").stream()
-                .map(p -> new TierCalculator.PaymentSnapshot(p.getAmount(), p.getPaymentDate()))
+        List<MemberPayment> allPayments = paymentRepo.findAllByMemberId(memberId);
+        List<MemberPayment> completedPayments = allPayments.stream()
+                .filter(payment -> "completed".equals(payment.getStatus()))
+                .sorted(Comparator.comparing(MemberPayment::getPaymentDate)
+                        .thenComparing(MemberPayment::getSourceCreatedAt,
+                                Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(payment -> Optional.ofNullable(payment.getTransactionRef()).orElse(""))
+                        .thenComparing(payment -> payment.getId().toString()))
                 .toList();
-        TierCalculator.TierResult result = TierCalculator.compute(snapshots);
+        List<TierCalculator.PaymentSnapshot> snapshots = completedPayments.stream()
+                .map(payment -> new TierCalculator.PaymentSnapshot(
+                        payment.getId().toString(), payment.getAmount(), payment.getPaymentDate()))
+                .toList();
+        TierCalculator.Calculation calculation = TierCalculator.calculate(
+                snapshots, LocalDate.now(java.time.ZoneId.of("America/Chicago")));
+        TierCalculator.TierResult result = calculation.result();
+
+        Map<String, TierCalculator.PaymentPeriod> periodsByPaymentId = calculation.periods().stream()
+                .filter(period -> period.paymentKey() != null)
+                .collect(Collectors.toMap(
+                        TierCalculator.PaymentPeriod::paymentKey,
+                        Function.identity(),
+                        (first, ignored) -> first));
+        for (MemberPayment payment : allPayments) {
+            TierCalculator.PaymentPeriod period = periodsByPaymentId.get(payment.getId().toString());
+            payment.setPeriodStart(period == null ? null : period.periodStart());
+            payment.setPeriodEnd(period == null ? null : period.periodEnd());
+        }
+        paymentRepo.saveAll(allPayments);
 
         if (result == null) {
             if (!TierCalculator.FOLLOWER.equalsIgnoreCase(member.getMembershipType().getName())) {
@@ -323,22 +432,16 @@ public class MembershipService {
         return memberRepo.save(member);
     }
 
-    public boolean hasMembership(UUID personId) {
-        return memberRepo.existsByPersonId(personId);
-    }
-
     /**
-     * Find-or-create a Member starting at the Follower tier — used by ZeffyImportRowApplier for a
-     * brand-new payer. Kept here (rather than reaching into MemberRepository from another package)
+     * Find-or-create a Member starting at the Follower tier for an externally received payment.
+     * Kept here (rather than reaching into MemberRepository from another package)
      * so all Member/MembershipType access stays inside this domain's service, per this repo's
      * one-shared-service-per-domain-area convention.
      *
      * <p>{@code transactionDate} also self-heals an existing member's {@code joinDate} backward
-     * when an earlier transaction shows up — a bulk historical import processes files/rows in
-     * whatever order they're uploaded, not necessarily chronological, so the transaction that
-     * happens to be committed *first* for a person isn't necessarily their chronologically
-     * earliest. Without this, joinDate would permanently lock onto whichever transaction was
-     * committed first, which can be wrong by however far out of order the import was.
+     * when an earlier transaction shows up — historical API synchronization is not guaranteed to
+     * process payments chronologically, so the first payment processed for a person may not be
+     * their earliest. Without this, joinDate would permanently lock onto processing order.
      */
     @Transactional
     public Member findOrCreateFollowerMember(UUID personId, LocalDate transactionDate) {
@@ -363,28 +466,6 @@ public class MembershipService {
                             .emailOptIn(true)
                             .build());
                 });
-    }
-
-    /**
-     * Unconditionally creates a new Follower Member for a person who is guaranteed not to have one
-     * yet in this org (used by the People import, which only ever calls this for a Person it just
-     * created — unlike {@link #findOrCreateFollowerMember}, which also handles the "may already
-     * exist" case for the Zeffy-transactions path). joinDate is the import date, since a Zeffy
-     * contacts export carries no date of its own. {@code active} drives both status and
-     * emailOptIn together — a person Zeffy reports as unsubscribed is neither.
-     */
-    @Transactional
-    public Member createFollowerMember(UUID personId, boolean active) {
-        ensureZeffyTierTypesSeeded();
-        MembershipType follower = typeRepo.findByNameIgnoreCase(TierCalculator.FOLLOWER)
-                .orElseThrow(() -> new IllegalStateException("Zeffy tier type not seeded: " + TierCalculator.FOLLOWER));
-        return memberRepo.save(Member.builder()
-                .person(personService.findById(personId))
-                .membershipType(follower)
-                .joinDate(LocalDate.now())
-                .status(active ? "active" : "inactive")
-                .emailOptIn(active)
-                .build());
     }
 
     /** Backs the manual "Recompute Tiers" action — tier can go stale purely from time passing. */
@@ -418,5 +499,12 @@ public class MembershipService {
             throw new IllegalArgumentException("Invalid payment status: " + status
                     + ". Allowed: " + PAYMENT_STATUSES);
         }
+    }
+
+    private String describeMembership(MemberPayment payment, Member member) {
+        String expiry = member.getExpiryDate() == null ? "no expiry" : member.getExpiryDate().toString();
+        return "contribution $" + payment.getAmount().toPlainString() + " " + payment.getStatus()
+                + ", membership " + member.getMembershipType().getName() + " "
+                + member.getStatus() + " through " + expiry;
     }
 }

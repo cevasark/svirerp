@@ -4,7 +4,7 @@ import { Observable } from 'rxjs';
 import { ResourceService } from '../../../core/services/resource.service';
 import { ENVIRONMENT } from '../../../core/tokens/environment.token';
 import { Member } from '../../../core/models/domain.model';
-import { Page, PageParams, DEFAULT_PAGE_PARAMS, MemberImportResult, RecomputeTiersResult, MemberSummary } from '../../../core/models/api.model';
+import { Page, PageParams, DEFAULT_PAGE_PARAMS, MemberImportResult, RecomputeTiersResult, MemberSummary, ZeffyMembershipRebuildResult } from '../../../core/models/api.model';
 
 @Injectable({ providedIn: 'root' })
 export class MemberService extends ResourceService<Member> {
@@ -19,6 +19,7 @@ export class MemberService extends ResourceService<Member> {
     params: PageParams = DEFAULT_PAGE_PARAMS,
     status?: string | null,
     membershipTypeId?: string | null,
+    email?: string | null,
   ): Observable<Page<Member>> {
     let p = new HttpParams().set('page', String(params.page)).set('size', String(params.size));
     if (params.sort) {
@@ -29,6 +30,9 @@ export class MemberService extends ResourceService<Member> {
     }
     if (membershipTypeId) {
       p = p.set('membershipTypeId', membershipTypeId);
+    }
+    if (email && email.trim()) {
+      p = p.set('email', email.trim());
     }
     return this.http.get<Page<Member>>(
       `${this.apiEnv.apiUrl}/members`,
@@ -63,6 +67,13 @@ export class MemberService extends ResourceService<Member> {
   recomputeTiers(): Observable<RecomputeTiersResult> {
     return this.http.post<RecomputeTiersResult>(
       `${this.apiEnv.apiUrl}/members/recompute-tiers`,
+      {},
+    );
+  }
+
+  rebuildFromZeffy(): Observable<ZeffyMembershipRebuildResult> {
+    return this.http.post<ZeffyMembershipRebuildResult>(
+      `${this.apiEnv.apiUrl}/members/rebuild-from-zeffy`,
       {},
     );
   }

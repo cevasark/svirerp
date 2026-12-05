@@ -10,7 +10,6 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { SettingsService } from '../../services/settings.service';
 import { NotificationService } from '../../../../core/services/notification.service';
 import { AppSetting } from '../../../../core/models/api.model';
-import { PageHeaderComponent } from '../../../../shared/components/page-header/page-header.component';
 
 interface SettingRow {
   setting: AppSetting;
@@ -24,7 +23,6 @@ interface SettingRow {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     FormsModule,
-    PageHeaderComponent,
     MatCardModule,
     MatFormFieldModule,
     MatInputModule,
@@ -33,10 +31,7 @@ interface SettingRow {
     MatProgressSpinnerModule,
   ],
   template: `
-    <div class="page-container">
-      <app-page-header
-        title="Settings"
-        subtitle="Admin-only runtime configuration" />
+    <div class="tab-body">
 
       @for (row of rows(); track row.setting.key) {
         <mat-card class="setting-card">
@@ -90,6 +85,7 @@ interface SettingRow {
     </div>
   `,
   styles: [`
+    .tab-body { padding-top: 16px; }
     .setting-card { margin-bottom: 12px; }
     .setting-row { display: flex; align-items: center; gap: 16px; }
     .setting-info { flex: 1; }
@@ -128,7 +124,11 @@ export class SettingsPageComponent implements OnInit {
 
   private load(): void {
     this.settingsService.list().subscribe(settings => {
-      this.rows.set(settings.filter(setting => !setting.key.startsWith('gmail.') && !setting.key.startsWith('calendar.') && !setting.key.startsWith('email.')).map(setting => ({
+      this.rows.set(settings.filter(setting => !setting.key.startsWith('gmail.')
+        && !setting.key.startsWith('calendar.')
+        && !setting.key.startsWith('email.')
+        && !setting.key.startsWith('zeffy.')
+        && !setting.key.startsWith('stripe.')).map(setting => ({
         setting,
         draftValue: setting.valueType === 'SECRET' ? '' : (setting.value ?? ''),
         saving: false,

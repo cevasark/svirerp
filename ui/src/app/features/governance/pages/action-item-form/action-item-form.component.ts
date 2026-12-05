@@ -40,10 +40,10 @@ const STATUSES = ['new', 'planned', 'done'] as const;
       <form [formGroup]="form" class="item-form">
 
         <mat-form-field appearance="outline" class="full-width">
-          <mat-label>Note</mat-label>
-          <textarea matInput formControlName="note" rows="3"></textarea>
+          <mat-label>Action Item</mat-label>
+          <input matInput formControlName="note" placeholder="e.g., Prepare annual parish financial audit" />
           @if (form.controls.note.invalid && form.controls.note.touched) {
-            <mat-error>Note is required</mat-error>
+            <mat-error>Action item is required</mat-error>
           }
         </mat-form-field>
 
@@ -84,7 +84,7 @@ const STATUSES = ['new', 'planned', 'done'] as const;
 
         <mat-form-field appearance="outline" class="full-width">
           <mat-label>Additional Notes</mat-label>
-          <textarea matInput formControlName="notes" rows="2"></textarea>
+          <textarea matInput formControlName="notes" rows="4" placeholder="Context, background details, links, or follow-up notes..."></textarea>
         </mat-form-field>
 
       </form>
@@ -102,10 +102,10 @@ const STATUSES = ['new', 'planned', 'done'] as const;
     </mat-dialog-actions>
   `,
   styles: [`
-    .item-form { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; min-width: 440px; }
+    .item-form { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; width: 100%; max-width: 100%; box-sizing: border-box; }
     .full-width { width: 100%; }
-    .form-row { display: flex; gap: 12px; width: 100%; }
-    .flex-1 { flex: 1; }
+    .form-row { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; }
+    .flex-1 { flex: 1 1 120px; min-width: 100px; }
   `],
 })
 export class ActionItemFormComponent implements OnInit {

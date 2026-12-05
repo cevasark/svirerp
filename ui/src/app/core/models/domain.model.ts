@@ -13,6 +13,41 @@ export interface Person {
   createdAt?: string;
 }
 
+export interface ZeffyContactSummary {
+  id: string;
+  zeffyContactId: string;
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  phoneNumber?: string;
+  addressLine1?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
+  donorType?: string;
+  totalContribution?: number;
+  currency?: string;
+  donationCount?: number;
+  firstDonationAt?: string;
+  lastDonationAt?: string;
+  processingStatus: 'PROCESSED' | 'NEEDS_REVIEW' | 'DELETED' | 'ERROR';
+  outcomeReason?: string;
+  zeffyCreatedAt?: string;
+  zeffyUpdatedAt?: string;
+  lastSyncedAt?: string;
+  deletedAt?: string;
+}
+
+export interface PersonOverview extends Person {
+  memberId?: string;
+  membershipType?: string;
+  membershipStatus?: string;
+  joinDate?: string;
+  expiryDate?: string;
+  zeffyContacts: ZeffyContactSummary[];
+}
+
 // ─── Organization ───────────────────────────────────────────────────────────
 export interface Organization {
   id: string;
@@ -59,6 +94,8 @@ export interface Member {
   memberNumber?: string;
   joinDate: string;
   expiryDate?: string;
+  /** Lifetime successful payments across all sources, less refunds; computed by the backend. */
+  readonly totalPaid?: number;
   status: 'active' | 'inactive' | 'suspended' | 'expired' | 'pending';
   emailOptIn: boolean;
   createdAt?: string;
@@ -444,6 +481,7 @@ export interface JournalEntry {
   serviceRequest?: ServiceRequest;
   categoryAccount?: Account;
   fund?: Fund;
+  correctsJournalEntry?: JournalEntry;
   createdAt?: string;
   approvedAt?: string;
 }
@@ -556,55 +594,124 @@ export interface ReconciliationItem {
   notes?: string;
 }
 
-// ─── Zeffy Import ────────────────────────────────────────────────────────────
-export interface ZeffyCampaignMapping {
+// ─── Zeffy API Integration ───────────────────────────────────────────────────
+export interface ZeffyReference {
   id: string;
-  campaignTitle: string;
-  fund: Fund;
-  /** Overrides the Ticket-category-skips-membership default — Zeffy implements fixed-price
-   *  membership registration as a Ticket-type product, not Donation. */
-  isMembershipPayment: boolean;
-  createdAt?: string;
+  code: string;
+  name: string;
 }
 
-export interface ZeffyImportBatch {
+export interface ZeffyCampaign {
   id: string;
-  fileName: string;
-  uploadedAt?: string;
-  status: 'previewed' | 'committed';
-  rowCount: number;
-  committedAt?: string;
+  zeffyCampaignId: string;
+  title: string;
+  campaignType: string;
+  category?: string;
+  status?: string;
+  currency?: string;
+  archived: boolean;
+  publicUrl?: string;
+  zeffyCreatedAt?: string;
+  zeffyUpdatedAt?: string;
+  zeffyDeletedAt?: string;
+  lastSyncedAt: string;
+  mappingConfirmed: boolean;
+  processingAction?: 'APPLY' | 'IGNORE';
+  fund?: ZeffyReference;
+  categoryAccount?: ZeffyReference;
+  grantsMembershipCredit: boolean;
+  mappingNote?: string;
+  suggestedAction: 'APPLY' | 'IGNORE';
+  suggestedMembershipCredit: boolean;
 }
 
-/** One row per line of an uploaded Zeffy Transactions export — the preview/commit staging area
- *  and audit trail. */
-export interface ZeffyImportRow {
+export interface ZeffyWebhookEvent {
   id: string;
-  batch: ZeffyImportBatch;
-  rowNumber: number;
-  transactionId?: string;
+  zeffyEventId: string;
+  eventType: string;
+  schemaVersion: number;
+  resourceType: 'PAYMENT' | 'CONTACT' | 'UNKNOWN';
+  zeffyResourceId?: string;
+  status: 'RECEIVED' | 'PROCESSING' | 'PROCESSED' | 'NEEDS_MAPPING' |
+    'NEEDS_REVIEW' | 'ERROR' | 'IGNORED' | 'UNSUPPORTED';
+  deliveryCount: number;
+  dispatchedAt: string;
+  receivedAt: string;
+  lastReceivedAt: string;
+  processingAttemptCount: number;
+  lastAttemptedAt?: string;
+  processedAt?: string;
+  errorSummary?: string;
+  processingSummary?: string;
+  paymentRecordId?: string;
+  paymentStatus?: string;
   amount?: number;
-  /** "Donation" earns membership tier credit; "Ticket" is a plain income posting only. */
-  category?: 'Donation' | 'Ticket';
-  /** The tax-deductible portion — informational only, blank for non-donation rows. */
   eligibleAmount?: number;
-  transactionDate?: string;
-  /** When Zeffy pays this out to the bank — informational only. */
-  availableDate?: string;
-  firstName?: string;
-  lastName?: string;
-  email?: string;
+  currency?: string;
+  paymentCreatedAt?: string;
+  campaignId?: string;
   campaignTitle?: string;
-  dedupeKey?: string;
-  outcome: 'pending_preview' | 'ready' | 'duplicate' | 'skipped_status' | 'unmapped_campaign' | 'error' | 'committed';
-  outcomeDetail?: string;
-  isNewPerson: boolean;
-  isNewMember: boolean;
-  person?: Person;
-  member?: Member;
-  memberPayment?: MemberPayment;
-  journalEntry?: JournalEntry;
-  fund?: Fund;
+  mappingAction?: 'APPLY' | 'IGNORE';
+  mappedFund?: string;
+  mappedAccount?: string;
+  membershipCredit: boolean;
+  buyerEmail?: string;
+  personId?: string;
+  memberId?: string;
+  memberPaymentId?: string;
+  journalEntryId?: string;
+}
+
+export interface ZeffyPaymentChange {
+  id: string;
+  changeKind: 'CREATED' | 'UPDATED' | 'DELETED' | 'FETCH_NOT_FOUND';
+  changedFields?: string;
+  summary: string;
+  observedAt: string;
+  previousAmount?: number;
+  currentAmount?: number;
+  correctionStatus?: 'NOT_REQUIRED' | 'AWAITING_CORRECTION' | 'CORRECTED' | 'NEEDS_REVIEW';
+  correctionJournalEntryId?: string;
+  correctionSummary?: string;
+  correctedAt?: string;
+}
+
+export interface ZeffyRefund {
+  id: string;
+  zeffyRefundId: string;
+  amount: number;
+  currency: string;
+  status: 'pending' | 'succeeded' | 'failed';
+  refundCreatedAt: string;
+  correctionStatus: 'NOT_REQUIRED' | 'AWAITING_CORRECTION' | 'CORRECTED' | 'NEEDS_REVIEW';
+  correctionJournalEntryId?: string;
+  correctedAmount?: number;
+  correctionSummary?: string;
+  correctedAt?: string;
+}
+
+export interface ZeffyDispute {
+  id: string;
+  zeffyDisputeId: string;
+  amount: number;
+  currency: string;
+  status: 'needs_response' | 'won' | 'lost';
+  reason?: string;
+  disputeCreatedAt: string;
+  correctionStatus: 'NOT_REQUIRED' | 'AWAITING_CORRECTION' | 'CORRECTED' | 'NEEDS_REVIEW';
+  correctionJournalEntryId?: string;
+  correctedAmount?: number;
+  correctionSummary?: string;
+  correctedAt?: string;
+}
+
+export interface ZeffyPaymentLifecycle {
+  eventId: string;
+  paymentRecordId?: string;
+  deletedAt?: string;
+  changes: ZeffyPaymentChange[];
+  refunds: ZeffyRefund[];
+  disputes: ZeffyDispute[];
 }
 
 // ─── Stripe Integration ──────────────────────────────────────────────────────
@@ -643,4 +750,45 @@ export interface StripeWebhookEvent {
   memberPayment?: MemberPayment;
   serviceRequest?: ServiceRequest;
   journalEntry?: JournalEntry;
+}
+
+// ─── Room Rentals ─────────────────────────────────────────────────────────────
+export type RoomRentalStatus = 'requested' | 'slot_confirmed' | 'deposit_paid' | 'confirmed' | 'cancelled' | 'completed';
+export type RentalPaymentMethod = 'cash' | 'check' | 'zelle' | 'card' | 'other';
+
+export interface RoomRental {
+  id: string;
+  roomName: string;
+  renterPerson: Person;
+  contactTrustee?: Trustee;
+  eventTitle: string;
+  startTime: string;
+  endTime: string;
+  estimatedAttendees?: number;
+  status: RoomRentalStatus;
+  /** Rental fee charged. */
+  totalFee: number;
+  /** Refundable security deposit required; separate from (not part of) the fee. */
+  depositAmount: number;
+  /** Read-only totals computed by the server from RoomRentalPayment rows. */
+  readonly feePaid?: number;
+  readonly depositReceived?: number;
+  readonly depositRefunded?: number;
+  contractUrl?: string;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** fee = toward the rental fee; deposit = security deposit received; deposit_refund = deposit returned. */
+export type RentalPaymentType = 'fee' | 'deposit' | 'deposit_refund';
+
+export interface RoomRentalPayment {
+  id?: string;
+  paymentType: RentalPaymentType;
+  amount: number;
+  paidDate: string; // YYYY-MM-DD
+  paymentMethod?: RentalPaymentMethod;
+  notes?: string;
+  createdAt?: string;
 }
