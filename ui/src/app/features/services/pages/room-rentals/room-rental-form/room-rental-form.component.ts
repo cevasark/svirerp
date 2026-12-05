@@ -1,4 +1,5 @@
 import { Component, inject, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
+import { CurrencyPipe, DatePipe } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -13,7 +14,8 @@ import { RoomRentalService } from '../../../services/room-rental.service';
 import { PersonService } from '../../../../persons/services/person.service';
 import { TrusteeService } from '../../../../governance/services/trustee.service';
 import { NotificationService } from '../../../../../core/services/notification.service';
-import { RoomRental, RoomRentalStatus, Person, Trustee } from '../../../../../core/models/domain.model';
+import { RoomRental, RoomRentalStatus, RoomRentalPayment, RentalPaymentType, Person, Trustee } from '../../../../../core/models/domain.model';
+import { ConfirmDialogComponent } from '../../../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { AutocompleteComponent } from '../../../../../shared/components/autocomplete/autocomplete.component';
 import { PersonFormComponent } from '../../../../persons/pages/person-form/person-form.component';
 
@@ -24,12 +26,18 @@ export interface RoomRentalDialogData {
 
 const STATUS_OPTIONS: { value: RoomRentalStatus; label: string }[] = [
   { value: 'requested', label: '1. Request Received' },
-  { value: 'slot_confirmed', label: '2. Slot Confirmed (Awaiting Deposit)' },
-  { value: 'deposit_paid', label: '3. Spot Reserved (Deposit Paid)' },
-  { value: 'confirmed', label: '4. Fully Confirmed & Paid' },
+  { value: 'slot_confirmed', label: '2. Slot Confirmed' },
+  { value: 'deposit_paid', label: '3. Spot Reserved' },
+  { value: 'confirmed', label: '4. Fully Confirmed' },
   { value: 'completed', label: 'Completed' },
   { value: 'cancelled', label: 'Cancelled' },
 ];
+
+const PAYMENT_TYPE_LABELS: Record<RentalPaymentType, string> = {
+  fee: 'Rental fee',
+  deposit: 'Security deposit',
+  deposit_refund: 'Deposit refund',
+};
 
 function personLabel(p: Person): string {
   const parts = [`${p.firstName} ${p.lastName}`];
@@ -51,6 +59,8 @@ function toIsoDate(d: Date = new Date()): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     ReactiveFormsModule,
+    CurrencyPipe,
+    DatePipe,
     AutocompleteComponent,
     MatDialogModule,
     MatFormFieldModule,
@@ -163,13 +173,13 @@ function toIsoDate(d: Date = new Date()): string {
           </mat-form-field>
 
           <mat-form-field appearance="outline" class="flex-1">
-            <mat-label>Total Agreed Fee</mat-label>
+            <mat-label>Rental Fee</mat-label>
             <span matTextPrefix>$&nbsp;</span>
             <input matInput type="number" step="0.01" min="0" formControlName="totalFee" />
           </mat-form-field>
 
           <mat-form-field appearance="outline" class="flex-1">
-            <mat-label>Required Deposit</mat-label>
+            <mat-label>Security Deposit (refundable)</mat-label>
             <span matTextPrefix>$&nbsp;</span>
             <input matInput type="number" step="0.01" min="0" formControlName="depositAmount" />
           </mat-form-field>
@@ -192,6 +202,39 @@ function toIsoDate(d: Date = new Date()): string {
           <textarea matInput formControlName="notes" rows="2" placeholder="Kitchen access requested, tables arrangement, key pickup notes..."></textarea>
         </mat-form-field>
       </form>
+
+      @if (isEdit) {
+        <div class="payments-section">
+          <h3 class="payments-title"><mat-icon inline>payments</mat-icon> Payments</h3>
+          @if (paymentsLoading()) {
+            <mat-progress-spinner diameter="20" mode="indeterminate" />
+          } @else if (payments().length === 0) {
+            <p class="payments-empty">No payments recorded. Use "Record Payment" in the rentals table.</p>
+          } @else {
+            <table class="payments-table">
+              <thead>
+                <tr><th>Date</th><th>Type</th><th class="num">Amount</th><th>Method</th><th>Notes</th><th></th></tr>
+              </thead>
+              <tbody>
+                @for (p of payments(); track p.id) {
+                  <tr>
+                    <td>{{ p.paidDate | date:'mediumDate' }}</td>
+                    <td><span class="ptype" [attr.data-type]="p.paymentType">{{ paymentTypeLabels[p.paymentType] }}</span></td>
+                    <td class="num">{{ p.paymentType === 'deposit_refund' ? '−' : '' }}{{ p.amount | currency }}</td>
+                    <td>{{ p.paymentMethod || '—' }}</td>
+                    <td class="pnotes">{{ p.notes || '' }}</td>
+                    <td>
+                      <button mat-icon-button type="button" matTooltip="Delete this payment" (click)="deletePayment(p)">
+                        <mat-icon color="warn">delete</mat-icon>
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      }
     </mat-dialog-content>
 
     <mat-dialog-actions align="end">
@@ -245,6 +288,18 @@ function toIsoDate(d: Date = new Date()): string {
       width: 22px;
       height: 22px;
     }
+    .payments-section { border-top: 1px solid rgba(0,0,0,.1); margin-top: 8px; padding-top: 8px; }
+    .payments-title { font-size: 1rem; font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+    .payments-empty { color: rgba(0,0,0,.55); font-size: .85rem; margin: 0; }
+    .payments-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    .payments-table th { text-align: left; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid rgba(0,0,0,.12); }
+    .payments-table td { padding: 2px 6px; border-bottom: 1px solid rgba(0,0,0,.06); }
+    .payments-table .num { text-align: right; white-space: nowrap; }
+    .pnotes { color: rgba(0,0,0,.6); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ptype { padding: 1px 6px; border-radius: 4px; font-size: .75rem; font-weight: 600; white-space: nowrap; }
+    .ptype[data-type="fee"] { background: #dcfce7; color: #15803d; }
+    .ptype[data-type="deposit"] { background: #ede9fe; color: #6d28d9; }
+    .ptype[data-type="deposit_refund"] { background: #ccfbf1; color: #0f766e; }
     .conflict-desc {
       margin: 2px 0 0;
       font-size: .85rem;
@@ -269,6 +324,9 @@ export class RoomRentalFormComponent implements OnInit {
   conflictWarning = signal<string | null>(null);
 
   readonly statusOptions = STATUS_OPTIONS;
+  readonly paymentTypeLabels = PAYMENT_TYPE_LABELS;
+  payments = signal<RoomRentalPayment[]>([]);
+  paymentsLoading = signal(false);
   renterLabel = signal('');
   personLabel = personLabel;
   searchByFirstName = (q: string) => this.personService.search('firstName', q);
@@ -324,7 +382,44 @@ export class RoomRentalFormComponent implements OnInit {
       });
 
       this.renterLabel.set(personLabel(this.rental.renterPerson));
+      this.loadPayments();
     }
+  }
+
+  private loadPayments(): void {
+    if (!this.rental) return;
+    this.paymentsLoading.set(true);
+    this.rentalService.getPayments(this.rental.id).subscribe({
+      next: list => {
+        this.payments.set(list);
+        this.paymentsLoading.set(false);
+      },
+      error: () => this.paymentsLoading.set(false),
+    });
+  }
+
+  deletePayment(p: RoomRentalPayment): void {
+    if (!this.rental || !p.id) return;
+    const rentalId = this.rental.id;
+    const paymentId = p.id;
+    this.dialog
+      .open(ConfirmDialogComponent, {
+        data: {
+          title: 'Delete Payment',
+          message: `Delete this ${PAYMENT_TYPE_LABELS[p.paymentType].toLowerCase()} entry of ${p.amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' })} dated ${p.paidDate}? This cannot be undone.`,
+          confirmLabel: 'Delete',
+        },
+      })
+      .afterClosed()
+      .subscribe(confirmed => {
+        if (!confirmed) return;
+        this.rentalService.deletePayment(rentalId, paymentId).subscribe({
+          next: () => {
+            this.notifications.success('Payment deleted.');
+            this.loadPayments();
+          },
+        });
+      });
   }
 
   openNewPersonDialog(): void {

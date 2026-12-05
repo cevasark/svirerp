@@ -766,15 +766,29 @@ export interface RoomRental {
   endTime: string;
   estimatedAttendees?: number;
   status: RoomRentalStatus;
+  /** Rental fee charged. */
   totalFee: number;
+  /** Refundable security deposit required; separate from (not part of) the fee. */
   depositAmount: number;
-  depositPaidDate?: string;
-  depositPaymentMethod?: RentalPaymentMethod;
-  finalAmountPaid: number;
-  finalPaymentDate?: string;
-  finalPaymentMethod?: RentalPaymentMethod;
+  /** Read-only totals computed by the server from RoomRentalPayment rows. */
+  readonly feePaid?: number;
+  readonly depositReceived?: number;
+  readonly depositRefunded?: number;
   contractUrl?: string;
   notes?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+/** fee = toward the rental fee; deposit = security deposit received; deposit_refund = deposit returned. */
+export type RentalPaymentType = 'fee' | 'deposit' | 'deposit_refund';
+
+export interface RoomRentalPayment {
+  id?: string;
+  paymentType: RentalPaymentType;
+  amount: number;
+  paidDate: string; // YYYY-MM-DD
+  paymentMethod?: RentalPaymentMethod;
+  notes?: string;
+  createdAt?: string;
 }

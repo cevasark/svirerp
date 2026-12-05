@@ -24,18 +24,17 @@ public class RoomRentalService {
             "requested", "slot_confirmed", "deposit_paid", "confirmed", "cancelled", "completed"
     );
 
-    public static final Set<String> ALLOWED_PAYMENT_METHODS = Set.of(
-            "cash", "check", "zelle", "card", "other"
-    );
-
     private final RoomRentalRepository rentalRepo;
     private final PersonService personService;
     private final TrusteeRepository trusteeRepo;
+    private final RoomRentalPaymentRepository paymentRepo;
 
-    public RoomRentalService(RoomRentalRepository rentalRepo, PersonService personService, TrusteeRepository trusteeRepo) {
+    public RoomRentalService(RoomRentalRepository rentalRepo, PersonService personService,
+                             TrusteeRepository trusteeRepo, RoomRentalPaymentRepository paymentRepo) {
         this.rentalRepo = rentalRepo;
         this.personService = personService;
         this.trusteeRepo = trusteeRepo;
+        this.paymentRepo = paymentRepo;
     }
 
     public Page<RoomRental> findAll(Pageable pageable) {
@@ -45,6 +44,11 @@ public class RoomRentalService {
     public Page<RoomRental> findByStatus(String status, Pageable pageable) {
         validateStatus(status);
         return rentalRepo.findByStatus(status, pageable);
+    }
+
+    public Page<RoomRental> findExcludingStatuses(List<String> excluded, Pageable pageable) {
+        excluded.forEach(this::validateStatus);
+        return rentalRepo.findByStatusNotIn(excluded, pageable);
     }
 
     public List<RoomRental> findByRoomAndDateRange(String roomName, OffsetDateTime start, OffsetDateTime end) {
@@ -64,7 +68,6 @@ public class RoomRentalService {
     public RoomRental create(RoomRental rental) {
         validateTimes(rental.getStartTime(), rental.getEndTime());
         validateStatus(rental.getStatus());
-        validatePaymentMethods(rental.getDepositPaymentMethod(), rental.getFinalPaymentMethod());
 
         // Resolve Renter Person
         if (rental.getRenterPerson() == null || rental.getRenterPerson().getId() == null) {
@@ -91,7 +94,6 @@ public class RoomRentalService {
 
         validateTimes(patch.getStartTime(), patch.getEndTime());
         validateStatus(patch.getStatus());
-        validatePaymentMethods(patch.getDepositPaymentMethod(), patch.getFinalPaymentMethod());
 
         existing.setRoomName(patch.getRoomName() != null ? patch.getRoomName() : "Parish Hall");
         existing.setEventTitle(patch.getEventTitle());
@@ -101,11 +103,7 @@ public class RoomRentalService {
         existing.setStatus(patch.getStatus());
         existing.setTotalFee(patch.getTotalFee());
         existing.setDepositAmount(patch.getDepositAmount());
-        existing.setDepositPaidDate(patch.getDepositPaidDate());
-        existing.setDepositPaymentMethod(patch.getDepositPaymentMethod());
-        existing.setFinalAmountPaid(patch.getFinalAmountPaid());
-        existing.setFinalPaymentDate(patch.getFinalPaymentDate());
-        existing.setFinalPaymentMethod(patch.getFinalPaymentMethod());
+        // Payments are not part of the rental record: they are managed only via RoomRentalPaymentService.
         existing.setContractUrl(patch.getContractUrl());
         existing.setNotes(patch.getNotes());
 
@@ -130,6 +128,11 @@ public class RoomRentalService {
         if (!rentalRepo.existsById(id)) {
             throw new ResourceNotFoundException("RoomRental", id);
         }
+        long payments = paymentRepo.countByRoomRentalId(id);
+        if (payments > 0) {
+            throw new IllegalArgumentException("This booking has " + payments + " recorded payment(s). "
+                    + "Delete them (or refund the deposit and delete the payments) before deleting the booking.");
+        }
         rentalRepo.deleteById(id);
     }
 
@@ -145,15 +148,6 @@ public class RoomRentalService {
     private void validateStatus(String status) {
         if (status != null && !ALLOWED_STATUSES.contains(status)) {
             throw new IllegalArgumentException("Invalid status: " + status + ". Allowed: " + ALLOWED_STATUSES);
-        }
-    }
-
-    private void validatePaymentMethods(String depositMethod, String finalMethod) {
-        if (depositMethod != null && !depositMethod.isBlank() && !ALLOWED_PAYMENT_METHODS.contains(depositMethod)) {
-            throw new IllegalArgumentException("Invalid deposit payment method: " + depositMethod + ". Allowed: " + ALLOWED_PAYMENT_METHODS);
-        }
-        if (finalMethod != null && !finalMethod.isBlank() && !ALLOWED_PAYMENT_METHODS.contains(finalMethod)) {
-            throw new IllegalArgumentException("Invalid final payment method: " + finalMethod + ". Allowed: " + ALLOWED_PAYMENT_METHODS);
         }
     }
 }

@@ -20,6 +20,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,6 +30,7 @@ class RoomRentalServiceTest {
     @Mock private RoomRentalRepository rentalRepo;
     @Mock private PersonService personService;
     @Mock private TrusteeRepository trusteeRepo;
+    @Mock private RoomRentalPaymentRepository paymentRepo;
 
     @InjectMocks
     private RoomRentalService service;
@@ -53,7 +55,6 @@ class RoomRentalServiceTest {
                 .status("requested")
                 .totalFee(new BigDecimal("250.00"))
                 .depositAmount(new BigDecimal("100.00"))
-                .depositPaymentMethod("cash")
                 .contractUrl("https://example.com/contracts/rental-123.pdf")
                 .build();
 
@@ -139,24 +140,6 @@ class RoomRentalServiceTest {
     }
 
     @Test
-    void create_invalidPaymentMethod_throwsException() {
-        OffsetDateTime start = OffsetDateTime.of(2026, 10, 20, 14, 0, 0, 0, ZoneOffset.UTC);
-        OffsetDateTime end = OffsetDateTime.of(2026, 10, 20, 18, 0, 0, 0, ZoneOffset.UTC);
-
-        RoomRental rental = RoomRental.builder()
-                .renterPerson(Person.builder().id(UUID.randomUUID()).build())
-                .startTime(start)
-                .endTime(end)
-                .status("deposit_paid")
-                .depositPaymentMethod("crypto")
-                .build();
-
-        assertThatThrownBy(() -> service.create(rental))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Invalid deposit payment method");
-    }
-
-    @Test
     void checkOverlaps_delegatesToRepository() {
         OffsetDateTime start = OffsetDateTime.of(2026, 10, 20, 14, 0, 0, 0, ZoneOffset.UTC);
         OffsetDateTime end = OffsetDateTime.of(2026, 10, 20, 18, 0, 0, 0, ZoneOffset.UTC);
@@ -168,5 +151,28 @@ class RoomRentalServiceTest {
         List<RoomRental> overlaps = service.checkOverlaps("Parish Hall", start, end, null);
 
         assertThat(overlaps).containsExactly(existing);
+    }
+
+    @Test
+    void delete_withPayments_throwsAndKeepsRental() {
+        UUID rentalId = UUID.randomUUID();
+        when(rentalRepo.existsById(rentalId)).thenReturn(true);
+        when(paymentRepo.countByRoomRentalId(rentalId)).thenReturn(2L);
+
+        assertThatThrownBy(() -> service.delete(rentalId))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("2 recorded payment(s)");
+        verify(rentalRepo, never()).deleteById(any());
+    }
+
+    @Test
+    void delete_withoutPayments_deletes() {
+        UUID rentalId = UUID.randomUUID();
+        when(rentalRepo.existsById(rentalId)).thenReturn(true);
+        when(paymentRepo.countByRoomRentalId(rentalId)).thenReturn(0L);
+
+        service.delete(rentalId);
+
+        verify(rentalRepo).deleteById(rentalId);
     }
 }

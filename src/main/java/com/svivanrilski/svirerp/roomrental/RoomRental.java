@@ -4,18 +4,22 @@ import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
+import org.hibernate.annotations.Formula;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.svivanrilski.svirerp.governance.Trustee;
 import com.svivanrilski.svirerp.person.Person;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
  * Church facility room rental agreement.
- * Tracks rental requests, time slots, point-of-contact trustee, and self-contained billing
- * through the 4-step workflow: requested -> slot_confirmed -> deposit_paid -> confirmed.
+ * Tracks rental requests, time slots, point-of-contact trustee and the agreed amounts:
+ * {@code totalFee} (rental fee charged) and {@code depositAmount} (refundable security deposit required,
+ * separate from the fee). Money actually received or refunded lives in {@link RoomRentalPayment}.
+ * Status is advanced manually (payments never change it):
+ * requested -> slot_confirmed -> deposit_paid ("Spot Reserved") -> confirmed -> completed, or cancelled.
  */
 @Entity
 @Table(name = "room_rental")
@@ -75,22 +79,23 @@ public class RoomRental {
     @Builder.Default
     private BigDecimal depositAmount = BigDecimal.ZERO;
 
-    @Column(name = "deposit_paid_date")
-    private LocalDate depositPaidDate;
+    // Read-only totals derived from room_rental_payment (see RoomRentalPayment). Computed in SQL so they
+    // work with the paged/EntityGraph list queries without loading the payment rows.
 
-    @Column(name = "deposit_payment_method", length = 30)
-    private String depositPaymentMethod;
+    /** Sum of payments recorded against the rental fee. */
+    @Formula("(SELECT COALESCE(SUM(p.amount), 0) FROM room_rental_payment p WHERE p.room_rental_id = id AND p.payment_type = 'fee')")
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private BigDecimal feePaid;
 
-    @NotNull
-    @Column(name = "final_amount_paid", nullable = false, precision = 10, scale = 2)
-    @Builder.Default
-    private BigDecimal finalAmountPaid = BigDecimal.ZERO;
+    /** Sum of security deposit received. */
+    @Formula("(SELECT COALESCE(SUM(p.amount), 0) FROM room_rental_payment p WHERE p.room_rental_id = id AND p.payment_type = 'deposit')")
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private BigDecimal depositReceived;
 
-    @Column(name = "final_payment_date")
-    private LocalDate finalPaymentDate;
-
-    @Column(name = "final_payment_method", length = 30)
-    private String finalPaymentMethod;
+    /** Sum of security deposit returned to the renter. Received minus refunded is still held (or was kept). */
+    @Formula("(SELECT COALESCE(SUM(p.amount), 0) FROM room_rental_payment p WHERE p.room_rental_id = id AND p.payment_type = 'deposit_refund')")
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private BigDecimal depositRefunded;
 
     @Column(name = "contract_url", length = 1000)
     private String contractUrl;
@@ -113,7 +118,6 @@ public class RoomRental {
         if (status == null || status.isBlank()) status = "requested";
         if (totalFee == null) totalFee = BigDecimal.ZERO;
         if (depositAmount == null) depositAmount = BigDecimal.ZERO;
-        if (finalAmountPaid == null) finalAmountPaid = BigDecimal.ZERO;
     }
 
     @PreUpdate

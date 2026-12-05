@@ -18,17 +18,23 @@ import java.util.UUID;
 public class RoomRentalController {
 
     private final RoomRentalService service;
+    private final RoomRentalPaymentService paymentService;
 
-    public RoomRentalController(RoomRentalService service) {
+    public RoomRentalController(RoomRentalService service, RoomRentalPaymentService paymentService) {
         this.service = service;
+        this.paymentService = paymentService;
     }
 
     @GetMapping
     public Page<RoomRental> listRentals(
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) List<String> excludeStatus,
             Pageable pageable) {
         if (status != null && !status.isBlank()) {
             return service.findByStatus(status, pageable);
+        }
+        if (excludeStatus != null && !excludeStatus.isEmpty()) {
+            return service.findExcludingStatuses(excludeStatus, pageable);
         }
         return service.findAll(pageable);
     }
@@ -68,6 +74,26 @@ public class RoomRentalController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteRental(@PathVariable UUID id) {
         service.delete(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    // --- Payments (fee, security deposit, deposit refund) ---
+
+    @GetMapping("/{id}/payments")
+    public List<RoomRentalPayment> listPayments(@PathVariable UUID id) {
+        return paymentService.list(id);
+    }
+
+    /** Accepts several payments so one receipt split between fee and deposit is saved atomically. */
+    @PostMapping("/{id}/payments")
+    public ResponseEntity<List<RoomRentalPayment>> addPayments(@PathVariable UUID id,
+                                                               @RequestBody List<RoomRentalPayment> payments) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(paymentService.addPayments(id, payments));
+    }
+
+    @DeleteMapping("/{id}/payments/{paymentId}")
+    public ResponseEntity<Void> deletePayment(@PathVariable UUID id, @PathVariable UUID paymentId) {
+        paymentService.delete(id, paymentId);
         return ResponseEntity.noContent().build();
     }
 }

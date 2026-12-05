@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +26,9 @@ public interface RoomRentalRepository extends JpaRepository<RoomRental, UUID> {
 
     @EntityGraph(attributePaths = {"renterPerson", "contactTrustee", "contactTrustee.person"})
     Page<RoomRental> findByStatus(String status, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"renterPerson", "contactTrustee", "contactTrustee.person"})
+    Page<RoomRental> findByStatusNotIn(Collection<String> statuses, Pageable pageable);
 
     @EntityGraph(attributePaths = {"renterPerson", "contactTrustee", "contactTrustee.person"})
     @Query("SELECT r FROM RoomRental r WHERE (:roomName IS NULL OR r.roomName = :roomName) " +

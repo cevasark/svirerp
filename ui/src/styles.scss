@@ -10,11 +10,10 @@ body {
   flex: 1 1 auto;
 }
 
-/* Standard page wrapper: centred, padded */
+/* Standard page wrapper. Uses nearly the full width: the side space is a quarter of what the
+   old centred 1280px-max layout left ((width - 1280px) / 2 + 12px per side), never below 12px. */
 .page-container {
-  padding: 24px 12px;
-  max-width: 1280px;
-  margin: 0 auto;
+  padding: 24px max(12px, calc((100% - 1280px) / 8 + 3px));
   box-sizing: border-box;
 }
 

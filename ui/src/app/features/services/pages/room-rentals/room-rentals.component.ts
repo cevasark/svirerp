@@ -28,6 +28,23 @@ interface DaySchedule {
   rentals: RoomRental[];
 }
 
+interface StatusMove {
+  status: RoomRentalStatus;
+  kind: 'next' | 'prev' | 'complete' | 'cancel';
+  icon: string;
+  label: string;
+}
+
+type KpiKey = 'week' | 'requested' | 'slot_confirmed' | 'reserved';
+
+interface Kpi {
+  key: KpiKey;
+  title: string;
+  icon: string;
+  color: string;
+  rentals: RoomRental[];
+}
+
 const STATUS_LABELS: Record<RoomRentalStatus, string> = {
   requested: 'Request Received',
   slot_confirmed: 'Slot Confirmed',
@@ -65,41 +82,6 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
         actionIcon="add"
         (action)="openCreateDialog()" />
 
-      <!-- KPI Summary Cards -->
-      <div class="kpi-grid">
-        <mat-card class="kpi-card">
-          <div class="kpi-icon-wrap blue"><mat-icon>calendar_view_week</mat-icon></div>
-          <div class="kpi-info">
-            <span class="kpi-title">This Week's Rentals</span>
-            <span class="kpi-value">{{ weeklyRentals().length }}</span>
-          </div>
-        </mat-card>
-
-        <mat-card class="kpi-card">
-          <div class="kpi-icon-wrap amber"><mat-icon>mark_email_unread</mat-icon></div>
-          <div class="kpi-info">
-            <span class="kpi-title">Pending Inquiries</span>
-            <span class="kpi-value">{{ countByStatus('requested') }}</span>
-          </div>
-        </mat-card>
-
-        <mat-card class="kpi-card">
-          <div class="kpi-icon-wrap sky"><mat-icon>pending_actions</mat-icon></div>
-          <div class="kpi-info">
-            <span class="kpi-title">Awaiting Deposit</span>
-            <span class="kpi-value">{{ countByStatus('slot_confirmed') }}</span>
-          </div>
-        </mat-card>
-
-        <mat-card class="kpi-card">
-          <div class="kpi-icon-wrap green"><mat-icon>verified</mat-icon></div>
-          <div class="kpi-info">
-            <span class="kpi-title">Spot Reserved / Paid</span>
-            <span class="kpi-value">{{ countByStatus('deposit_paid') + countByStatus('confirmed') }}</span>
-          </div>
-        </mat-card>
-      </div>
-
       <!-- Schedule Week Toolbar -->
       <mat-card class="schedule-toolbar-card">
         <div class="toolbar-content">
@@ -128,6 +110,26 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
           </div>
         </div>
       </mat-card>
+
+      <!-- KPI Summary Cards -->
+      <div class="kpi-grid">
+        @for (kpi of kpis(); track kpi.key) {
+          <mat-card class="kpi-card" [class.kpi-active]="kpiFilter() === kpi.key">
+            <div class="kpi-icon-wrap" [ngClass]="kpi.color"><mat-icon>{{ kpi.icon }}</mat-icon></div>
+            <div class="kpi-info">
+              <span class="kpi-title">{{ kpi.title }}</span>
+              @if (kpi.rentals.length > 0) {
+                <button type="button" class="kpi-value kpi-link" (click)="showKpi(kpi.key)"
+                        matTooltip="Show these {{ kpi.rentals.length }} reservation(s) in the table">
+                  {{ kpi.rentals.length }}
+                </button>
+              } @else {
+                <span class="kpi-value">0</span>
+              }
+            </div>
+          </mat-card>
+        }
+      </div>
 
       <!-- WEEKLY SCHEDULE GRID -->
       <div class="weekly-grid-container">
@@ -187,8 +189,8 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
           <div class="filter-group">
             <mat-form-field appearance="outline" subscriptSizing="dynamic" class="status-filter">
               <mat-label>Filter by Status</mat-label>
-              <mat-select [(ngModel)]="statusFilter" (selectionChange)="loadAllRentals()">
-                <mat-option value="all">All Statuses</mat-option>
+              <mat-select [(ngModel)]="statusFilter" (selectionChange)="clearKpiFilter(); loadAllRentals()">
+                <mat-option value="all">All Active</mat-option>
                 <mat-option value="requested">1. Request Received</mat-option>
                 <mat-option value="slot_confirmed">2. Slot Confirmed</mat-option>
                 <mat-option value="deposit_paid">3. Spot Reserved</mat-option>
@@ -197,6 +199,15 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
                 <mat-option value="cancelled">Cancelled</mat-option>
               </mat-select>
             </mat-form-field>
+            @if (activeKpi(); as k) {
+              <span class="kpi-filter-chip">
+                <mat-icon inline>filter_alt</mat-icon>
+                Showing: <strong>{{ k.title }}</strong> ({{ k.rentals.length }})
+                <button mat-icon-button class="chip-clear" (click)="clearKpiFilter()" matTooltip="Clear card filter">
+                  <mat-icon>close</mat-icon>
+                </button>
+              </span>
+            }
           </div>
 
           <div class="sort-group">
@@ -217,19 +228,18 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
                   <div class="th-sort-wrap">
                     <span>Event Date & Time</span>
                     <mat-icon class="sort-icon">{{ dateSortDirection() === 'desc' ? 'arrow_downward' : 'arrow_upward' }}</mat-icon>
-                    <span class="sort-order-pill">{{ dateSortDirection() === 'desc' ? 'Desc' : 'Asc' }}</span>
                   </div>
                 </th>
                 <th>Event & Room</th>
                 <th>Renter (Contact)</th>
                 <th>Trustee POC</th>
-                <th>Fee / Deposit / Balance</th>
+                <th>Fee / Deposit</th>
                 <th>Status & Next Step</th>
                 <th class="actions-col">Actions</th>
               </tr>
             </thead>
             <tbody>
-              @for (r of allRentals(); track r.id) {
+              @for (r of tableRentals(); track r.id) {
                 <tr>
                   <td>
                     <div class="datetime-cell">
@@ -271,48 +281,63 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
                   </td>
                   <td>
                     <div class="fin-cell">
-                      <span>Fee: <strong>{{ r.totalFee | currency }}</strong></span>
+                      <span>
+                        Fee: <strong>{{ r.totalFee | currency }}</strong>
+                        @if (r.totalFee > 0) {
+                          | Paid: <strong>{{ (r.feePaid ?? 0) | currency }}</strong>
+                        }
+                      </span>
                       <span class="fin-sub">
-                        Dep: {{ r.depositAmount | currency }} |
-                        Bal: <span [class.balance-alert]="(r.totalFee - r.depositAmount - r.finalAmountPaid) > 0">
-                          {{ (r.totalFee - r.depositAmount - r.finalAmountPaid) | currency }}
-                        </span>
+                        Dep: {{ r.depositAmount | currency }}
+                        @if (r.depositAmount > 0 || (r.depositReceived ?? 0) > 0) {
+                          | Paid: {{ (r.depositReceived ?? 0) | currency }}
+                        }
+                        @if ((r.depositRefunded ?? 0) > 0) {
+                          · Refunded: {{ r.depositRefunded | currency }}
+                          · Kept: {{ depositHeld(r) | currency }}
+                        }
                       </span>
                     </div>
                   </td>
                   <td>
                     <div class="status-action-cell">
-                      <span class="status-pill" [attr.data-status]="r.status">
+                      <!-- 1. Status: click to move to the next/previous status (payments never change it) -->
+                      <button type="button" class="status-pill status-btn" [attr.data-status]="r.status"
+                              [matMenuTriggerFor]="statusMenu" matTooltip="Change status">
                         {{ statusLabels[r.status] }}
-                      </span>
+                        <mat-icon class="status-caret">arrow_drop_down</mat-icon>
+                      </button>
+                      <mat-menu #statusMenu="matMenu">
+                        @for (opt of statusMoves(r); track opt.status + opt.kind) {
+                          <button mat-menu-item (click)="moveStatus(r, opt.status)">
+                            <mat-icon [class]="'move-' + opt.kind">{{ opt.icon }}</mat-icon>
+                            <span>{{ opt.label }}</span>
+                          </button>
+                        } @empty {
+                          <button mat-menu-item disabled><span>No status changes available</span></button>
+                        }
+                      </mat-menu>
 
-                      @if (r.status === 'requested') {
-                        <button mat-stroked-button color="primary" class="row-step-btn" (click)="confirmSlot(r)">
-                          <mat-icon>check</mat-icon> {{ r.totalFee === 0 ? 'Confirm (No Fee)' : 'Confirm Slot' }}
+                      <!-- 2. Money: one button, or a small menu when both actions apply -->
+                      @if (canRecordPayment(r) && depositHeld(r) > 0) {
+                        <button mat-stroked-button class="row-step-btn deposit-btn" [matMenuTriggerFor]="moneyMenu">
+                          <mat-icon>payments</mat-icon> Payment <mat-icon class="btn-caret">arrow_drop_down</mat-icon>
                         </button>
-                      } @else if (r.status === 'slot_confirmed') {
-                        @if (r.totalFee === 0) {
-                          <button mat-stroked-button color="primary" class="row-step-btn" (click)="markConfirmed(r)">
-                            <mat-icon>verified</mat-icon> Confirm (No Fee)
+                        <mat-menu #moneyMenu="matMenu">
+                          <button mat-menu-item (click)="recordPayment(r, 'payment')">
+                            <mat-icon>payments</mat-icon> Record Payment
                           </button>
-                        } @else {
-                          <button mat-stroked-button class="row-step-btn deposit-btn" (click)="recordPayment(r, 'deposit')">
-                            <mat-icon>payments</mat-icon> Record Deposit
+                          <button mat-menu-item (click)="recordPayment(r, 'refund')">
+                            <mat-icon>undo</mat-icon> Refund Deposit
                           </button>
-                        }
-                      } @else if (r.status === 'deposit_paid') {
-                        @if ((r.totalFee - r.depositAmount - r.finalAmountPaid) <= 0) {
-                          <button mat-stroked-button color="primary" class="row-step-btn" (click)="markConfirmed(r)">
-                            <mat-icon>verified</mat-icon> Confirm (Paid)
-                          </button>
-                        } @else {
-                          <button mat-stroked-button class="row-step-btn balance-btn" (click)="recordPayment(r, 'final')">
-                            <mat-icon>paid</mat-icon> Record Balance
-                          </button>
-                        }
-                      } @else if (r.status === 'confirmed') {
-                        <button mat-stroked-button class="row-step-btn complete-btn" (click)="markCompleted(r)">
-                          <mat-icon>task_alt</mat-icon> Complete
+                        </mat-menu>
+                      } @else if (canRecordPayment(r)) {
+                        <button mat-stroked-button class="row-step-btn deposit-btn" (click)="recordPayment(r, 'payment')">
+                          <mat-icon>payments</mat-icon> Record Payment
+                        </button>
+                      } @else if (depositHeld(r) > 0) {
+                        <button mat-stroked-button class="row-step-btn refund-btn" (click)="recordPayment(r, 'refund')">
+                          <mat-icon>undo</mat-icon> Refund Deposit
                         </button>
                       }
                     </div>
@@ -330,24 +355,29 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
                           <mat-icon>description</mat-icon> View Rental Contract
                         </a>
                       }
+                      @if (canRecordPayment(r)) {
+                        <button mat-menu-item (click)="recordPayment(r, 'payment')">
+                          <mat-icon>payments</mat-icon> Record Payment ($)
+                        </button>
+                      }
+                      @if (depositHeld(r) > 0) {
+                        <button mat-menu-item (click)="recordPayment(r, 'refund')">
+                          <mat-icon>undo</mat-icon> Refund Security Deposit
+                        </button>
+                      }
                       @if (r.status === 'requested') {
                         <button mat-menu-item (click)="confirmSlot(r)">
                           <mat-icon>check_circle</mat-icon> Confirm Slot Available
                         </button>
                       }
-                      @if (r.status === 'slot_confirmed') {
-                        <button mat-menu-item (click)="recordPayment(r, 'deposit')">
-                          <mat-icon>payments</mat-icon> Record Deposit ($)
+                      @if (r.status === 'slot_confirmed' && !noCharge(r)) {
+                        <button mat-menu-item (click)="markReserved(r)">
+                          <mat-icon>bookmark_added</mat-icon> Mark Spot Reserved
                         </button>
                       }
-                      @if (r.status === 'deposit_paid') {
-                        <button mat-menu-item (click)="recordPayment(r, 'final')">
-                          <mat-icon>paid</mat-icon> Record Final Payment ($)
-                        </button>
-                      }
-                      @if (r.status === 'slot_confirmed' && r.totalFee === 0) {
+                      @if ((r.status === 'slot_confirmed' && noCharge(r)) || r.status === 'deposit_paid') {
                         <button mat-menu-item (click)="markConfirmed(r)">
-                          <mat-icon>verified</mat-icon> Confirm Booking (No Fee)
+                          <mat-icon>verified</mat-icon> Confirm Booking
                         </button>
                       }
                       @if (r.status !== 'completed' && r.status !== 'cancelled') {
@@ -360,8 +390,14 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
                           <mat-icon>cancel</mat-icon> Cancel Booking
                         </button>
                       }
-                      <button mat-menu-item (click)="deleteRental(r)">
-                        <mat-icon color="warn">delete</mat-icon> Delete
+                      <button mat-menu-item (click)="deleteRental(r)" [disabled]="hasPayments(r)">
+                        <mat-icon color="warn">delete</mat-icon>
+                        <span>
+                          Delete
+                          @if (hasPayments(r)) {
+                            <span class="menu-note">Has payments — delete them first (Edit → Payments)</span>
+                          }
+                        </span>
                       </button>
                     </mat-menu>
                   </td>
@@ -415,6 +451,33 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
     .kpi-info { display: flex; flex-direction: column; }
     .kpi-title { font-size: .85rem; color: rgba(0,0,0,.6); }
     .kpi-value { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+    .kpi-link {
+      background: none;
+      border: none;
+      padding: 0;
+      font-family: inherit;
+      color: #2563eb;
+      cursor: pointer;
+      text-align: left;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .kpi-link:hover { color: #1e40af; }
+    .kpi-card.kpi-active { outline: 2px solid #2563eb; }
+    .filter-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .kpi-filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+      border-radius: 16px;
+      padding: 0 4px 0 10px;
+      font-size: .85rem;
+    }
+    .chip-clear { width: 28px; height: 28px; padding: 2px; }
+    .chip-clear mat-icon { font-size: 18px; width: 18px; height: 18px; }
 
     .schedule-toolbar-card {
       padding: 8px 16px;
@@ -593,14 +656,6 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
     .sortable-th:hover { background: #f1f5f9; }
     .th-sort-wrap { display: flex; align-items: center; gap: 6px; }
     .sort-icon { font-size: 18px; width: 18px; height: 18px; color: #2563eb; }
-    .sort-order-pill {
-      background: #e0e7ff;
-      color: #3730a3;
-      padding: 1px 6px;
-      border-radius: 10px;
-      font-size: .72rem;
-      font-weight: 700;
-    }
 
     .rentals-table td {
       padding: 10px 12px;
@@ -646,7 +701,6 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
       font-weight: 500;
     }
     .fin-cell { display: flex; flex-direction: column; }
-    .balance-alert { color: #d97706; font-weight: 600; }
 
     .status-action-cell {
       display: flex;
@@ -660,8 +714,9 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
       padding: 0 8px;
     }
     .deposit-btn { color: #7c3aed !important; border-color: #7c3aed !important; }
-    .balance-btn { color: #16a34a !important; border-color: #16a34a !important; }
-    .complete-btn { color: #0284c7 !important; border-color: #0284c7 !important; }
+    .refund-btn { color: #0f766e !important; border-color: #0f766e !important; }
+    .menu-note { display: block; font-size: .72rem; line-height: 1.2; color: rgba(0,0,0,.5); }
+    .btn-caret { margin: 0 -6px 0 -2px; }
 
     .status-pill {
       display: inline-block;
@@ -670,6 +725,20 @@ const STATUS_LABELS: Record<RoomRentalStatus, string> = {
       font-size: .78rem;
       font-weight: 600;
     }
+    .status-btn {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid currentColor;
+      padding: 1px 2px 1px 8px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .status-btn:hover { filter: brightness(.95); }
+    .status-caret { font-size: 18px; width: 18px; height: 18px; }
+    .move-next { color: #2563eb; }
+    .move-prev { color: #64748b; }
+    .move-complete { color: #0284c7; }
+    .move-cancel { color: #b91c1c; }
     .status-pill[data-status="requested"] { background: #fef3c7; color: #b45309; }
     .status-pill[data-status="slot_confirmed"] { background: #e0f2fe; color: #0369a1; }
     .status-pill[data-status="deposit_paid"] { background: #ede9fe; color: #6d28d9; }
@@ -700,10 +769,72 @@ export class RoomRentalsComponent implements OnInit {
 
   weeklyRentals = signal<RoomRental[]>([]);
   allRentals = signal<RoomRental[]>([]);
+  /** All non-closed rentals; the KPI card counts come from here so they never depend on the table's filter. */
+  activeRentals = signal<RoomRental[]>([]);
   loading = signal(false);
 
-  countByStatus(status: RoomRentalStatus): number {
-    return this.allRentals().filter(r => r.status === status).length;
+  /** Set when a KPI number was clicked: the table then shows exactly that card's records. */
+  kpiFilter = signal<KpiKey | null>(null);
+
+  kpis = computed<Kpi[]>(() => {
+    const active = this.activeRentals();
+    const byStatus = (...statuses: RoomRentalStatus[]) => active.filter(r => statuses.includes(r.status));
+    return [
+      { key: 'week', title: "This Week's Rentals", icon: 'calendar_view_week', color: 'blue', rentals: this.weeklyRentals() },
+      { key: 'requested', title: 'Pending Inquiries', icon: 'mark_email_unread', color: 'amber', rentals: byStatus('requested') },
+      { key: 'slot_confirmed', title: 'Awaiting Deposit', icon: 'pending_actions', color: 'sky', rentals: byStatus('slot_confirmed') },
+      { key: 'reserved', title: 'Reserved / Confirmed', icon: 'verified', color: 'green', rentals: byStatus('deposit_paid', 'confirmed') },
+    ];
+  });
+
+  activeKpi = computed<Kpi | null>(() => this.kpis().find(k => k.key === this.kpiFilter()) ?? null);
+
+  tableRentals = computed<RoomRental[]>(() => {
+    const kpi = this.activeKpi();
+    if (!kpi) return this.allRentals();
+    const dir = this.dateSortDirection() === 'desc' ? -1 : 1;
+    return [...kpi.rentals].sort((a, b) => dir * (new Date(a.startTime).getTime() - new Date(b.startTime).getTime()));
+  });
+
+  /** No fee and no security deposit: the booking can go straight to Fully Confirmed. */
+  noCharge(r: RoomRental): boolean {
+    return r.totalFee === 0 && r.depositAmount === 0;
+  }
+
+  /** Security deposit received and not yet refunded (after a partial refund this is the amount kept). */
+  depositHeld(r: RoomRental): number {
+    return Math.max(0, Math.round(((r.depositReceived ?? 0) - (r.depositRefunded ?? 0)) * 100) / 100);
+  }
+
+  hasPayments(r: RoomRental): boolean {
+    return (r.feePaid ?? 0) > 0 || (r.depositReceived ?? 0) > 0 || (r.depositRefunded ?? 0) > 0;
+  }
+
+  canRecordPayment(r: RoomRental): boolean {
+    return r.status !== 'cancelled' && (r.totalFee > 0 || r.depositAmount > 0);
+  }
+
+  /** Informational summary of what is still owed, shown in status-change confirmations (never blocks). */
+  private outstandingNote(r: RoomRental): string {
+    const fmt = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+    const notes: string[] = [];
+    const feeOwed = r.totalFee - (r.feePaid ?? 0);
+    if (feeOwed > 0.004) notes.push(`Rental fee still owed: ${fmt(feeOwed)}.`);
+    const depReceived = r.depositReceived ?? 0;
+    if (r.depositAmount - depReceived > 0.004) {
+      notes.push(depReceived > 0
+        ? `Security deposit partly received (${fmt(depReceived)} of ${fmt(r.depositAmount)}).`
+        : `Security deposit (${fmt(r.depositAmount)}) not yet received.`);
+    }
+    return notes.length ? ' ' + notes.join(' ') : '';
+  }
+
+  showKpi(key: KpiKey): void {
+    this.kpiFilter.set(key);
+  }
+
+  clearKpiFilter(): void {
+    this.kpiFilter.set(null);
   }
 
   // Generate 7 days for the weekly calendar
@@ -759,11 +890,19 @@ export class RoomRentalsComponent implements OnInit {
     });
   }
 
+  loadActiveRentals(): void {
+    this.rentalService
+      .getFilteredPage(undefined, { page: 0, size: 1000, sort: 'startTime,asc' }, ['cancelled', 'completed'])
+      .subscribe({ next: page => this.activeRentals.set(page.content) });
+  }
+
   loadAllRentals(): void {
+    this.loadActiveRentals();
     this.loading.set(true);
     const filter = this.statusFilter() === 'all' ? undefined : this.statusFilter();
     const sort = `startTime,${this.dateSortDirection()}`;
-    this.rentalService.getFilteredPage(filter, { page: 0, size: 200, sort }).subscribe({
+    // "All Active" hides closed bookings; they appear only when their status is picked explicitly.
+    this.rentalService.getFilteredPage(filter, { page: 0, size: 200, sort }, ['cancelled', 'completed']).subscribe({
       next: page => {
         this.allRentals.set(page.content);
         this.loading.set(false);
@@ -818,92 +957,88 @@ export class RoomRentalsComponent implements OnInit {
         data: { rental },
       })
       .afterClosed()
-      .subscribe(saved => {
-        if (saved) {
-          this.loadWeekSchedule();
-          this.loadAllRentals();
-        }
+      // Always refresh: payments can be deleted inside the dialog even if it is then cancelled.
+      .subscribe(() => {
+        this.loadWeekSchedule();
+        this.loadAllRentals();
+      });
+  }
+
+  /** Opens a confirmation and, if accepted, moves the rental to the given status. */
+  private changeStatus(
+    rental: RoomRental,
+    nextStatus: RoomRentalStatus,
+    dialog: { title: string; message: string; confirmLabel: string },
+    successMessage: string,
+  ): void {
+    this.dialog
+      .open(ConfirmDialogComponent, { data: { ...dialog, tone: 'primary' } })
+      .afterClosed()
+      .subscribe(confirmed => {
+        if (!confirmed) return;
+        this.rentalService.update(rental.id, { ...rental, status: nextStatus }).subscribe({
+          next: () => {
+            this.notifications.success(successMessage);
+            this.loadWeekSchedule();
+            this.loadAllRentals();
+          },
+        });
       });
   }
 
   confirmSlot(rental: RoomRental): void {
-    const isZeroFee = rental.totalFee === 0;
-    this.dialog
-      .open(ConfirmDialogComponent, {
-        data: {
-          title: isZeroFee ? 'Confirm Reservation (No Fee)' : 'Confirm Slot Availability',
-          message: isZeroFee
-            ? `Confirm booking for "${rental.roomName}" for "${rental.eventTitle}" on ${new Date(rental.startTime).toLocaleDateString()}? No fee is required, so the reservation will advance directly to Fully Confirmed.`
-            : `Confirm that "${rental.roomName}" is available for "${rental.eventTitle}" on ${new Date(rental.startTime).toLocaleDateString()}? This advances the agreement to Step 2 (Awaiting Deposit).`,
-          confirmLabel: isZeroFee ? 'Confirm Reservation' : 'Confirm Slot',
-        },
-      })
-      .afterClosed()
-      .subscribe(confirmed => {
-        if (confirmed) {
-          const nextStatus = isZeroFee ? 'confirmed' : 'slot_confirmed';
-          this.rentalService.update(rental.id, { ...rental, status: nextStatus }).subscribe({
-            next: () => {
-              this.notifications.success(isZeroFee ? 'Reservation fully confirmed (no fee).' : 'Slot confirmed! Awaiting deposit.');
-              this.loadWeekSchedule();
-              this.loadAllRentals();
-            },
-          });
-        }
-      });
+    const when = new Date(rental.startTime).toLocaleDateString();
+    if (this.noCharge(rental)) {
+      this.changeStatus(rental, 'confirmed', {
+        title: 'Confirm Reservation (No Fee)',
+        message: `Confirm booking for "${rental.roomName}" for "${rental.eventTitle}" on ${when}? No fee or security deposit is required, so the reservation will advance directly to Fully Confirmed.`,
+        confirmLabel: 'Confirm Reservation',
+      }, 'Reservation fully confirmed (no fee).');
+      return;
+    }
+    this.changeStatus(rental, 'slot_confirmed', {
+      title: 'Confirm Slot Availability',
+      message: `Confirm that "${rental.roomName}" is available for "${rental.eventTitle}" on ${when}? The booking moves to Slot Confirmed.`,
+      confirmLabel: 'Confirm Slot',
+    }, 'Slot confirmed.');
+  }
+
+  markReserved(rental: RoomRental): void {
+    this.changeStatus(rental, 'deposit_paid', {
+      title: 'Mark Spot Reserved',
+      message: `Mark "${rental.eventTitle}" as Spot Reserved?${this.outstandingNote(rental)}`,
+      confirmLabel: 'Mark Reserved',
+    }, 'Spot reserved.');
   }
 
   markConfirmed(rental: RoomRental): void {
-    this.dialog
-      .open(ConfirmDialogComponent, {
-        data: {
-          title: 'Confirm Rental',
-          message: `Confirm reservation for "${rental.eventTitle}"? Status will update to Fully Confirmed & Paid.`,
-          confirmLabel: 'Confirm Reservation',
-        },
-      })
-      .afterClosed()
-      .subscribe(confirmed => {
-        if (confirmed) {
-          this.rentalService.update(rental.id, { ...rental, status: 'confirmed' }).subscribe({
-            next: () => {
-              this.notifications.success('Reservation fully confirmed!');
-              this.loadWeekSchedule();
-              this.loadAllRentals();
-            },
-          });
-        }
-      });
+    const free = this.noCharge(rental);
+    this.changeStatus(rental, 'confirmed', {
+      title: free ? 'Confirm Rental (No Fee)' : 'Confirm Rental',
+      message: free
+        ? `Confirm reservation for "${rental.eventTitle}"? No fee or security deposit is required, so the status will update to Fully Confirmed.`
+        : `Confirm reservation for "${rental.eventTitle}"? The status will update to Fully Confirmed.${this.outstandingNote(rental)}`,
+      confirmLabel: 'Confirm Reservation',
+    }, 'Reservation fully confirmed!');
   }
 
   markCompleted(rental: RoomRental): void {
-    this.dialog
-      .open(ConfirmDialogComponent, {
-        data: {
-          title: 'Mark Rental as Completed',
-          message: `Mark "${rental.eventTitle}" as completed?`,
-          confirmLabel: 'Mark Completed',
-        },
-      })
-      .afterClosed()
-      .subscribe(confirmed => {
-        if (confirmed) {
-          this.rentalService.update(rental.id, { ...rental, status: 'completed' }).subscribe({
-            next: () => {
-              this.notifications.success('Rental marked as completed.');
-              this.loadWeekSchedule();
-              this.loadAllRentals();
-            },
-          });
-        }
-      });
+    const held = this.depositHeld(rental);
+    const depositNote = held > 0
+      ? ` Security deposit still held: ${held.toLocaleString('en-US', { style: 'currency', currency: 'USD' })} (use Refund Deposit to return it).`
+      : '';
+    this.changeStatus(rental, 'completed', {
+      title: 'Mark Rental as Completed',
+      message: `Mark "${rental.eventTitle}" as completed?${this.outstandingNote(rental)}${depositNote}`,
+      confirmLabel: 'Mark Completed',
+    }, 'Rental marked as completed.');
   }
 
-  recordPayment(rental: RoomRental, paymentType: 'deposit' | 'final'): void {
+  recordPayment(rental: RoomRental, mode: 'payment' | 'refund'): void {
     this.dialog
       .open(RentalPaymentDialogComponent, {
-        width: '480px',
-        data: { rental, paymentType },
+        width: '520px',
+        data: { rental, mode },
       })
       .afterClosed()
       .subscribe(saved => {
@@ -912,6 +1047,58 @@ export class RoomRentalsComponent implements OnInit {
           this.loadAllRentals();
         }
       });
+  }
+
+  /**
+   * Status changes offered by the status button: the next step, the previous step, Completed (from any
+   * active status) and Cancelled. A cancelled booking can be reopened. A booking with no fee and no
+   * deposit skips Slot Confirmed / Spot Reserved, as the step buttons always did.
+   */
+  statusMoves(r: RoomRental): StatusMove[] {
+    const flow: RoomRentalStatus[] = this.noCharge(r)
+      ? ['requested', 'confirmed', 'completed']
+      : ['requested', 'slot_confirmed', 'deposit_paid', 'confirmed', 'completed'];
+    const moves: StatusMove[] = [];
+    if (r.status === 'cancelled') {
+      return [{ status: 'requested', kind: 'prev', icon: 'restart_alt', label: `Reopen as ${STATUS_LABELS.requested}` }];
+    }
+    // A status outside the flow (e.g. slot_confirmed on a booking whose fee was later set to 0): offer its neighbours in the full flow.
+    const idx = flow.indexOf(r.status);
+    const full: RoomRentalStatus[] = ['requested', 'slot_confirmed', 'deposit_paid', 'confirmed', 'completed'];
+    const next = idx >= 0 ? flow[idx + 1] : full[full.indexOf(r.status) + 1];
+    const prev = idx >= 0 ? flow[idx - 1] : full[full.indexOf(r.status) - 1];
+    if (next) moves.push({ status: next, kind: next === 'completed' ? 'complete' : 'next', icon: next === 'completed' ? 'task_alt' : 'arrow_forward', label: STATUS_LABELS[next] });
+    if (prev) moves.push({ status: prev, kind: 'prev', icon: 'arrow_back', label: `Back to ${STATUS_LABELS[prev]}` });
+    if (r.status !== 'completed' && next !== 'completed') {
+      moves.push({ status: 'completed', kind: 'complete', icon: 'task_alt', label: STATUS_LABELS.completed });
+    }
+    if (r.status !== 'completed') {
+      moves.push({ status: 'cancelled', kind: 'cancel', icon: 'cancel', label: 'Cancel booking' });
+    }
+    return moves;
+  }
+
+  /** Routes a pick from the status button to the matching confirmation (each explains what changes). */
+  moveStatus(r: RoomRental, target: RoomRentalStatus): void {
+    const order: RoomRentalStatus[] = ['requested', 'slot_confirmed', 'deposit_paid', 'confirmed', 'completed'];
+    const isBack = r.status === 'cancelled' || order.indexOf(target) < order.indexOf(r.status);
+    if (target === 'cancelled') return this.cancelRental(r);
+    if (isBack) {
+      this.changeStatus(r, target, {
+        title: r.status === 'cancelled' ? 'Reopen Booking' : 'Move Status Back',
+        message: r.status === 'cancelled'
+          ? `Reopen "${r.eventTitle}" as ${STATUS_LABELS[target]}? It will hold its time slot again.`
+          : `Move "${r.eventTitle}" back from ${STATUS_LABELS[r.status]} to ${STATUS_LABELS[target]}? Recorded payments are not affected.`,
+        confirmLabel: r.status === 'cancelled' ? 'Reopen' : 'Move Back',
+      }, `Status changed to ${STATUS_LABELS[target]}.`);
+      return;
+    }
+    switch (target) {
+      case 'slot_confirmed': return this.confirmSlot(r);
+      case 'deposit_paid': return this.markReserved(r);
+      case 'confirmed': return r.status === 'requested' ? this.confirmSlot(r) : this.markConfirmed(r);
+      case 'completed': return this.markCompleted(r);
+    }
   }
 
   cancelRental(rental: RoomRental): void {
