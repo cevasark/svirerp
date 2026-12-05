@@ -235,10 +235,6 @@ import { PageHeaderComponent } from '../../../../shared/components/page-header/p
     </div>
   `,
   styles: [`
-    .page-container {
-      padding: 0 0 24px;
-    }
-
     .header-actions {
       display: flex;
       gap: 8px;

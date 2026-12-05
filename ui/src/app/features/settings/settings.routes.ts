@@ -8,12 +8,12 @@ export const settingsRoutes: Routes = [
         m => m.SettingsShellComponent,
       ),
     children: [
-      { path: '', redirectTo: 'general', pathMatch: 'full' },
+      { path: '', redirectTo: 'organization', pathMatch: 'full' },
       {
-        path: 'general',
+        path: 'organization',
         loadComponent: () =>
-          import('./pages/settings-page/settings-page.component').then(
-            m => m.SettingsPageComponent,
+          import('./pages/organization-settings/organization-settings.component').then(
+            m => m.OrganizationSettingsComponent,
           ),
       },
       {
@@ -24,32 +24,35 @@ export const settingsRoutes: Routes = [
           ),
       },
       {
-        path: 'organization',
+        path: 'google',
         loadComponent: () =>
-          import('./pages/organization-settings/organization-settings.component').then(
-            m => m.OrganizationSettingsComponent,
+          import('./pages/google-shell/google-shell.component').then(
+            m => m.GoogleShellComponent,
           ),
-      },
-      {
-        path: 'gmail',
-        loadComponent: () =>
-          import('./pages/gmail-settings/gmail-settings.component').then(
-            m => m.GmailSettingsComponent,
-          ),
-      },
-      {
-        path: 'calendar',
-        loadComponent: () =>
-          import('./pages/calendar-settings/calendar-settings.component').then(
-            m => m.CalendarSettingsComponent,
-          ),
-      },
-      {
-        path: 'email',
-        loadComponent: () =>
-          import('./pages/email-settings/email-settings.component').then(
-            m => m.EmailSettingsComponent,
-          ),
+        children: [
+          { path: '', redirectTo: 'login', pathMatch: 'full' },
+          {
+            path: 'login',
+            loadComponent: () =>
+              import('./pages/settings-page/settings-page.component').then(
+                m => m.SettingsPageComponent,
+              ),
+          },
+          {
+            path: 'gmail',
+            loadComponent: () =>
+              import('./pages/gmail-settings/gmail-settings.component').then(
+                m => m.GmailSettingsComponent,
+              ),
+          },
+          {
+            path: 'calendar',
+            loadComponent: () =>
+              import('./pages/calendar-settings/calendar-settings.component').then(
+                m => m.CalendarSettingsComponent,
+              ),
+          },
+        ],
       },
       {
         path: 'stripe',

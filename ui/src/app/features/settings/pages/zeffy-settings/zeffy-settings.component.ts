@@ -8,6 +8,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
+import { MatTabsModule } from '@angular/material/tabs';
 import { MatDialog } from '@angular/material/dialog';
 
 import {
@@ -34,202 +35,213 @@ import { ZeffyIntegrationService } from '../../../finance/services/zeffy-integra
     MatInputModule,
     MatProgressSpinnerModule,
     MatSelectModule,
+    MatTabsModule,
   ],
   template: `
     <div class="page-container">
       <app-page-header title="Zeffy"
         subtitle="Manage the Zeffy API, campaign catalog, and signed webhook receiver" />
 
-      <mat-card class="setting-card">
-        <mat-card-content>
-          <h3>Connection</h3>
-          <div class="status-grid">
-            <span>API key</span><strong>{{ status()?.apiKeyConfigured ? 'Configured' : 'Not configured' }}</strong>
-            <span>Webhook secret</span><strong>{{ status()?.webhookSecretConfigured ? 'Configured' : 'Not configured' }}</strong>
-            <span>Event-processing mode</span><strong>{{ status()?.integrationMode ?? 'DISABLED' }}</strong>
-            <span>Last connection test</span><strong>{{ displayDate(lastConnectionTestAt()) }}</strong>
+      <mat-tab-group class="zeffy-tabs" animationDuration="0ms" mat-stretch-tabs="false">
+        <mat-tab label="Manual Synchronization">
+          <div class="tab-body">
+            <mat-card class="setting-card">
+              <mat-card-content>
+                <h3>Campaign synchronization</h3>
+                <div class="status-grid">
+                  <span>Latest run</span><strong>{{ latestRunLabel() }}</strong>
+                  <span>Campaigns stored</span><strong>{{ status()?.campaignCount ?? 0 }}</strong>
+                  <span>Mappings confirmed</span><strong>{{ status()?.confirmedMappingCount ?? 0 }}</strong>
+                  <span>Latest counts</span><strong>{{ latestCounts() }}</strong>
+                </div>
+                <p class="hint">
+                  Synchronization requests 100 campaigns per page and records every attempt below.
+                  Existing local campaign policies are preserved.
+                </p>
+                <button mat-flat-button color="primary"
+                  [disabled]="syncing() || !status()?.apiKeyConfigured" (click)="syncCampaigns()">
+                  @if (syncing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
+                  @else { Sync Campaigns }
+                </button>
+              </mat-card-content>
+            </mat-card>
+            <mat-card class="setting-card">
+              <mat-card-content>
+                <h3>Contact synchronization</h3>
+                <div class="status-grid">
+                  <span>Latest run</span><strong>{{ contactRunLabel() }}</strong>
+                  <span>Contacts stored</span><strong>{{ status()?.contactCount ?? 0 }}</strong>
+                  <span>Need review</span><strong>{{ status()?.contactsNeedingReview ?? 0 }}</strong>
+                  <span>Latest result</span><strong>{{ contactCounts() }}</strong>
+                </div>
+                <p class="hint">
+                  Synchronizes every Zeffy contact at one API request per second. New contacts receive an
+                  active Follower baseline; existing membership levels and staff-maintained person fields are preserved.
+                </p>
+                <button mat-flat-button color="primary"
+                  [disabled]="contactSyncing() || !status()?.apiKeyConfigured" (click)="confirmSyncContacts()">
+                  @if (contactSyncing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
+                  @else { Sync Contacts }
+                </button>
+              </mat-card-content>
+            </mat-card>
+            <mat-card class="setting-card">
+              <mat-card-content>
+                <h3>Synchronization history</h3>
+                <app-data-table
+                  [columns]="runColumns"
+                  [data]="runs()"
+                  [loading]="loadingRuns()"
+                  [pageParams]="runPageParams()"
+                  emptyMessage="No Zeffy synchronization runs yet."
+                  (pageChange)="onRunPageChange($event)" />
+              </mat-card-content>
+            </mat-card>
           </div>
-          <p class="hint">
-            API requests are limited to one request per second. Webhooks are independently
-            authenticated with the signing secret below.
-          </p>
-
-          <mat-form-field appearance="outline" class="full-width">
-            <mat-label>API key</mat-label>
-            <input matInput type="password" [(ngModel)]="apiKeyDraft"
-              [placeholder]="status()?.apiKeyConfigured ? 'Configured - enter a value to replace' : 'Zeffy API key'"
-              autocomplete="new-password" />
-          </mat-form-field>
-          <mat-checkbox [(ngModel)]="validateApiKey" [disabled]="!apiKeyDraft">
-            Validate replacement key before saving
-          </mat-checkbox>
-
-          <mat-form-field appearance="outline" class="full-width secret-field">
-            <mat-label>Webhook signing secret</mat-label>
-            <input matInput type="password" [(ngModel)]="webhookSecretDraft"
-              [placeholder]="status()?.webhookSecretConfigured ? 'Configured - enter a value to replace' : 'whsec_...'"
-              autocomplete="new-password" />
-          </mat-form-field>
-
-          <mat-form-field appearance="outline" class="full-width">
-            <mat-label>Webhook mode</mat-label>
-            <mat-select [(ngModel)]="modeDraft">
-              <mat-option value="DISABLED">Disabled</mat-option>
-              <mat-option value="RECORD_ONLY">Record only</mat-option>
-              <mat-option value="LIVE">Live</mat-option>
-            </mat-select>
-          </mat-form-field>
-          <p class="hint">
-            Record only verifies and stores events. Live applies completed payments using confirmed
-            campaign mappings and can create people, membership contributions, and journal entries.
-          </p>
-
-          <div class="button-row">
-            <button mat-flat-button color="primary"
-              [disabled]="saving() || (!apiKeyDraft && !webhookSecretDraft && modeDraft === status()?.integrationMode)"
-              (click)="save()">
-              @if (saving()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
-              @else { Save Configuration }
-            </button>
-            <button mat-stroked-button [disabled]="testing() || !status()?.apiKeyConfigured"
-              (click)="testConnection()">
-              @if (testing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
-              @else { Test Connection }
-            </button>
+        </mat-tab>
+        <mat-tab label="Historical Payments">
+          <div class="tab-body">
+            <mat-card class="setting-card">
+              <mat-card-content>
+                <h3>Historical payments</h3>
+                <p class="hint">
+                  Preview succeeded Zeffy payments before applying them. Preview updates only integration
+                  snapshots and creates no people, membership contributions, or journal entries. Dates use
+                  the church's America/Chicago timezone.
+                </p>
+                <div class="date-grid">
+                  <mat-form-field appearance="outline">
+                    <mat-label>Created from</mat-label>
+                    <input matInput type="date" [(ngModel)]="paymentCreatedFrom" />
+                  </mat-form-field>
+                  <mat-form-field appearance="outline">
+                    <mat-label>Created through (optional)</mat-label>
+                    <input matInput type="date" [(ngModel)]="paymentCreatedThrough" />
+                  </mat-form-field>
+                </div>
+                <div class="status-grid">
+                  <span>Latest preview</span><strong>{{ paymentRunLabel(status()?.latestPaymentPreview) }}</strong>
+                  <span>Latest payment run</span><strong>{{ paymentRunLabel(status()?.latestPaymentSync) }}</strong>
+                  <span>Latest result</span><strong>{{ paymentCounts(status()?.latestPaymentSync) }}</strong>
+                </div>
+                <div class="button-row">
+                  <button mat-flat-button color="primary"
+                    [disabled]="paymentSyncing() || !status()?.apiKeyConfigured || !paymentCreatedFrom"
+                    (click)="previewPayments()">
+                    @if (paymentSyncing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
+                    @else { Preview Payments }
+                  </button>
+                  <button mat-stroked-button
+                    [disabled]="paymentSyncing() || !canApplyLatestPreview()"
+                    (click)="applyLatestPreview()">
+                    Apply Latest Preview
+                  </button>
+                  <button mat-stroked-button [disabled]="!status()?.latestPaymentSync"
+                    (click)="viewLatestPaymentResults()">
+                    View Latest Results
+                  </button>
+                </div>
+              </mat-card-content>
+            </mat-card>
+            @if (paymentResults()) {
+              <mat-card class="setting-card">
+                <mat-card-content>
+                  <h3>Historical payment results</h3>
+                  <p class="hint">Run {{ selectedPaymentRunId() }}</p>
+                  <app-data-table
+                    [columns]="paymentResultColumns"
+                    [data]="paymentResults()"
+                    [loading]="loadingPaymentResults()"
+                    [pageParams]="paymentResultPageParams()"
+                    emptyMessage="This run has no payment results."
+                    (pageChange)="onPaymentResultPageChange($event)" />
+                </mat-card-content>
+              </mat-card>
+            }
           </div>
-        </mat-card-content>
-      </mat-card>
+        </mat-tab>
+        <mat-tab label="Connection Configuration">
+          <div class="tab-body">
+            <mat-card class="setting-card">
+              <mat-card-content>
+                <h3>Connection</h3>
+                <div class="status-grid">
+                  <span>API key</span><strong>{{ status()?.apiKeyConfigured ? 'Configured' : 'Not configured' }}</strong>
+                  <span>Webhook secret</span><strong>{{ status()?.webhookSecretConfigured ? 'Configured' : 'Not configured' }}</strong>
+                  <span>Event-processing mode</span><strong>{{ status()?.integrationMode ?? 'DISABLED' }}</strong>
+                  <span>Last connection test</span><strong>{{ displayDate(lastConnectionTestAt()) }}</strong>
+                </div>
+                <p class="hint">
+                  API requests are limited to one request per second. Webhooks are independently
+                  authenticated with the signing secret below.
+                </p>
 
-      <mat-card class="setting-card">
-        <mat-card-content>
-          <h3>Contact synchronization</h3>
-          <div class="status-grid">
-            <span>Latest run</span><strong>{{ contactRunLabel() }}</strong>
-            <span>Contacts stored</span><strong>{{ status()?.contactCount ?? 0 }}</strong>
-            <span>Need review</span><strong>{{ status()?.contactsNeedingReview ?? 0 }}</strong>
-            <span>Latest result</span><strong>{{ contactCounts() }}</strong>
-          </div>
-          <p class="hint">
-            Synchronizes every Zeffy contact at one API request per second. New contacts receive an
-            active Follower baseline; existing membership levels and staff-maintained person fields are preserved.
-          </p>
-          <button mat-flat-button color="primary"
-            [disabled]="contactSyncing() || !status()?.apiKeyConfigured" (click)="confirmSyncContacts()">
-            @if (contactSyncing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
-            @else { Sync Contacts }
-          </button>
-        </mat-card-content>
-      </mat-card>
+                <mat-form-field appearance="outline" class="full-width">
+                  <mat-label>API key</mat-label>
+                  <input matInput type="password" [(ngModel)]="apiKeyDraft"
+                    [placeholder]="status()?.apiKeyConfigured ? 'Configured - enter a value to replace' : 'Zeffy API key'"
+                    autocomplete="new-password" />
+                </mat-form-field>
+                <mat-checkbox [(ngModel)]="validateApiKey" [disabled]="!apiKeyDraft">
+                  Validate replacement key before saving
+                </mat-checkbox>
 
-      <mat-card class="setting-card">
-        <mat-card-content>
-          <h3>Campaign synchronization</h3>
-          <div class="status-grid">
-            <span>Latest run</span><strong>{{ latestRunLabel() }}</strong>
-            <span>Campaigns stored</span><strong>{{ status()?.campaignCount ?? 0 }}</strong>
-            <span>Mappings confirmed</span><strong>{{ status()?.confirmedMappingCount ?? 0 }}</strong>
-            <span>Latest counts</span><strong>{{ latestCounts() }}</strong>
-          </div>
-          <p class="hint">
-            Synchronization requests 100 campaigns per page and records every attempt below.
-            Existing local campaign policies are preserved.
-          </p>
-          <button mat-flat-button color="primary"
-            [disabled]="syncing() || !status()?.apiKeyConfigured" (click)="syncCampaigns()">
-            @if (syncing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
-            @else { Sync Campaigns }
-          </button>
-        </mat-card-content>
-      </mat-card>
+                <mat-form-field appearance="outline" class="full-width secret-field">
+                  <mat-label>Webhook signing secret</mat-label>
+                  <input matInput type="password" [(ngModel)]="webhookSecretDraft"
+                    [placeholder]="status()?.webhookSecretConfigured ? 'Configured - enter a value to replace' : 'whsec_...'"
+                    autocomplete="new-password" />
+                </mat-form-field>
 
-      <mat-card class="setting-card">
-        <mat-card-content>
-          <h3>Historical payments</h3>
-          <p class="hint">
-            Preview succeeded Zeffy payments before applying them. Preview updates only integration
-            snapshots and creates no people, membership contributions, or journal entries. Dates use
-            the church's America/Chicago timezone.
-          </p>
-          <div class="date-grid">
-            <mat-form-field appearance="outline">
-              <mat-label>Created from</mat-label>
-              <input matInput type="date" [(ngModel)]="paymentCreatedFrom" />
-            </mat-form-field>
-            <mat-form-field appearance="outline">
-              <mat-label>Created through (optional)</mat-label>
-              <input matInput type="date" [(ngModel)]="paymentCreatedThrough" />
-            </mat-form-field>
-          </div>
-          <div class="status-grid">
-            <span>Latest preview</span><strong>{{ paymentRunLabel(status()?.latestPaymentPreview) }}</strong>
-            <span>Latest payment run</span><strong>{{ paymentRunLabel(status()?.latestPaymentSync) }}</strong>
-            <span>Latest result</span><strong>{{ paymentCounts(status()?.latestPaymentSync) }}</strong>
-          </div>
-          <div class="button-row">
-            <button mat-flat-button color="primary"
-              [disabled]="paymentSyncing() || !status()?.apiKeyConfigured || !paymentCreatedFrom"
-              (click)="previewPayments()">
-              @if (paymentSyncing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
-              @else { Preview Payments }
-            </button>
-            <button mat-stroked-button
-              [disabled]="paymentSyncing() || !canApplyLatestPreview()"
-              (click)="applyLatestPreview()">
-              Apply Latest Preview
-            </button>
-            <button mat-stroked-button [disabled]="!status()?.latestPaymentSync"
-              (click)="viewLatestPaymentResults()">
-              View Latest Results
-            </button>
-          </div>
-        </mat-card-content>
-      </mat-card>
+                <mat-form-field appearance="outline" class="full-width">
+                  <mat-label>Webhook mode</mat-label>
+                  <mat-select [(ngModel)]="modeDraft">
+                    <mat-option value="DISABLED">Disabled</mat-option>
+                    <mat-option value="RECORD_ONLY">Record only</mat-option>
+                    <mat-option value="LIVE">Live</mat-option>
+                  </mat-select>
+                </mat-form-field>
+                <p class="hint">
+                  Record only verifies and stores events. Live applies completed payments using confirmed
+                  campaign mappings and can create people, membership contributions, and journal entries.
+                </p>
 
-      @if (paymentResults()) {
-        <mat-card class="setting-card">
-          <mat-card-content>
-            <h3>Historical payment results</h3>
-            <p class="hint">Run {{ selectedPaymentRunId() }}</p>
-            <app-data-table
-              [columns]="paymentResultColumns"
-              [data]="paymentResults()"
-              [loading]="loadingPaymentResults()"
-              [pageParams]="paymentResultPageParams()"
-              emptyMessage="This run has no payment results."
-              (pageChange)="onPaymentResultPageChange($event)" />
-          </mat-card-content>
-        </mat-card>
-      }
-
-      <mat-card class="setting-card">
-        <mat-card-content>
-          <h3>Synchronization history</h3>
-          <app-data-table
-            [columns]="runColumns"
-            [data]="runs()"
-            [loading]="loadingRuns()"
-            [pageParams]="runPageParams()"
-            emptyMessage="No Zeffy synchronization runs yet."
-            (pageChange)="onRunPageChange($event)" />
-        </mat-card-content>
-      </mat-card>
-
-      <mat-card class="setting-card">
-        <mat-card-content>
-          <h3>Webhook endpoint</h3>
-          <code>{{ webhookUrl() }}</code>
-          <div class="button-row">
-            <button mat-stroked-button (click)="copyWebhookUrl()">Copy URL</button>
+                <div class="button-row">
+                  <button mat-flat-button color="primary"
+                    [disabled]="saving() || (!apiKeyDraft && !webhookSecretDraft && modeDraft === status()?.integrationMode)"
+                    (click)="save()">
+                    @if (saving()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
+                    @else { Save Configuration }
+                  </button>
+                  <button mat-stroked-button [disabled]="testing() || !status()?.apiKeyConfigured"
+                    (click)="testConnection()">
+                    @if (testing()) { <mat-progress-spinner diameter="20" mode="indeterminate" /> }
+                    @else { Test Connection }
+                  </button>
+                </div>
+              </mat-card-content>
+            </mat-card>
+            <mat-card class="setting-card">
+              <mat-card-content>
+                <h3>Webhook endpoint</h3>
+                <code>{{ webhookUrl() }}</code>
+                <div class="button-row">
+                  <button mat-stroked-button (click)="copyWebhookUrl()">Copy URL</button>
+                </div>
+                <p class="hint">
+                  Configure this HTTPS URL under Zeffy Settings &gt; Integrations, copy the generated
+                  whsec_ signing secret above, then select Record only.
+                </p>
+              </mat-card-content>
+            </mat-card>
           </div>
-          <p class="hint">
-            Configure this HTTPS URL under Zeffy Settings &gt; Integrations, copy the generated
-            whsec_ signing secret above, then select Record only.
-          </p>
-        </mat-card-content>
-      </mat-card>
+        </mat-tab>
+      </mat-tab-group>
     </div>
   `,
   styles: [`
+    .zeffy-tabs { margin-top: 8px; }
+    .tab-body { padding-top: 16px; }
     .setting-card { margin-bottom: 16px; }
     h3 { margin: 0 0 16px; }
     .full-width { width: 100%; display: block; }

@@ -12,9 +12,9 @@ import { AppSetting } from '../../../../core/models/api.model';
 import { PageHeaderComponent } from '../../../../shared/components/page-header/page-header.component';
 
 /**
- * Reads/writes the same stripe.* rows the generic Settings page can edit
- * (V42__create_stripe_integration.sql) — a dedicated page mainly so the webhook URL and its
- * purpose are documented right next to where the secrets go. Checkout itself happens entirely on
+ * The only place the stripe.* rows (V42__create_stripe_integration.sql) are edited — the generic
+ * Settings page filters them out — so the webhook URL and its purpose are documented right next
+ * to where the secrets go. Checkout itself happens entirely on
  * WordPress / a mobile card-reader app; svirerp only needs these two values to verify and react to
  * completed payments.
  */

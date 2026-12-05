@@ -203,7 +203,9 @@ A login persists for 7 days (`server.servlet.session.timeout` / `server.servlet.
 
 An admin-only Settings area (`/settings` in the UI, gated by `ROLE_ADMIN` — only the [local admin login](#local-admin-login-break-glass-fallback) has this role, so Google-authenticated users never see it) covers the following:
 
-### General settings
+### Google settings
+
+The Google tab (`/settings/google`) has three sub-tabs: **Login** (`/settings/google/login`, formerly the top-level General tab), **Gmail** (`/settings/google/gmail`), and **Calendar** (`/settings/google/calendar`). Login lists the generic `app_setting` rows not owned by a purpose-built tab. The Gmail sub-tab's first section is the Outgoing Email central switch (formerly its own top-level Email tab). Top-level tab order: Organization, Users, Google, Stripe, Zeffy; `/settings` opens Organization.
 
 Generic key/value configuration backed by the `app_setting` table (migration V28) — new settings are a migration row away rather than new plumbing. Each row has a `valueType`; `SECRET` values are encrypted at rest with `app.settings.encryption-key`/`app.settings.encryption-salt` and are **never** sent back to the frontend, even as ciphertext — the API only reports a `hasValue` flag. Changing a credential takes effect on the next use without restarting the application.
 
@@ -216,12 +218,12 @@ This is a single-organization installation. The Organization tab under Settings 
 
 ### Gmail (email sending)
 
-The Gmail tab under Settings (`/settings/gmail`, migration V31) lets an admin connect a Gmail account so the app can send email through the **Gmail API** (not SMTP) using an OAuth2 refresh token — no app password or SMTP credentials ever touch the server.
+The Gmail sub-tab under Settings → Google (`/settings/google/gmail`, migration V31) lets an admin connect a Gmail account so the app can send email through the **Gmail API** (not SMTP) using an OAuth2 refresh token — no app password or SMTP credentials ever touch the server.
 
 **One-time Google Cloud Console setup** (separate OAuth Client from the one used for [Google sign-in](#authentication)):
 
 1. Create an OAuth 2.0 Client ID (Web application type) with authorized redirect URI `{origin}/api/settings/gmail/callback` (e.g. `http://localhost:8080/api/settings/gmail/callback` for local dev) and both the `gmail.send` and `userinfo.email` scopes — the latter is required because the callback also calls Google's userinfo endpoint to record the connected account's address (`gmail.sender-address`); a token minted with `gmail.send` alone gets a 401 from that call.
-2. On the admin Settings → Gmail page, paste the client ID and secret and save.
+2. On the admin Settings → Google → Gmail page, paste the client ID and secret and save.
 3. Click **Connect Gmail** — this starts the OAuth consent flow (`GET /api/settings/gmail/authorize-url`) and, on approval, the callback (`GET /api/settings/gmail/callback`) exchanges the auth code for a refresh token and stores it (encrypted) along with the connected account's address (`gmail.sender-address`) in `app_setting`.
 4. Use **Send Test Email** on the same page to confirm the connection works end-to-end (subject to the [Email switch](#email-central-onofftest-switch) below — it's `DISABLED` by default, so connect that first if the test send is unexpectedly blocked).
 
@@ -233,13 +235,13 @@ Access tokens are minted on demand from the stored refresh token (`GmailTokenSer
 
 ### Email (central on/off/test switch)
 
-The Email tab under Settings (`/settings/email`, migration V39) is a single gate every outgoing email passes through, checked inside `EmailService.send()` itself rather than at each call site — so any future feature that sends email inherits it automatically, with no per-feature wiring. Backed by two `app_setting` rows: `email.mode` (`DISABLED` / `LIVE` / `TEST`) and `email.test-address`.
+The Outgoing Email section at the top of Settings → Google → Gmail (`/settings/google/gmail`, migration V39) is a single gate every outgoing email passes through, checked inside `EmailService.send()` itself rather than at each call site — so any future feature that sends email inherits it automatically, with no per-feature wiring. Backed by two `app_setting` rows: `email.mode` (`DISABLED` / `LIVE` / `TEST`) and `email.test-address`.
 
 - **Disabled** (the default on a fresh deploy) — blocks every send, including the Gmail tab's own Send Test Email button. Fails with a clear 400 rather than silently dropping the email.
 - **Live** — sends normally to the real recipient.
 - **Test** — every email is redirected to the configured `email.test-address` instead of its real recipient, content unchanged (no "would have gone to" annotation) — lets you verify email content/formatting before real people receive anything.
 
-No dedicated endpoints — both settings are read/written through the existing generic `GET /api/settings` / `PUT /api/settings/{key}`, same as any other setting; the Email tab is just a purpose-built radio-group UI over those two keys (the generic Settings → General page deliberately excludes settings managed by purpose-built tabs, including `email.*`, `gmail.*`, `calendar.*`, and `zeffy.*`).
+No dedicated endpoints — both settings are read/written through the existing generic `GET /api/settings` / `PUT /api/settings/{key}`, same as any other setting; the Outgoing Email section is just a purpose-built radio-group UI over those two keys (the generic Settings → Google → Login page deliberately excludes settings managed by purpose-built tabs, including `email.*`, `gmail.*`, `calendar.*`, `stripe.*`, and `zeffy.*`).
 
 ### Stripe (payment webhook receiver)
 

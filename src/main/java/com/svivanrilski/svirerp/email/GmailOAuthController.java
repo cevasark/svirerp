@@ -63,7 +63,7 @@ public class GmailOAuthController {
                           HttpServletRequest request,
                           HttpServletResponse response) throws IOException {
         if (error != null) {
-            response.sendRedirect("/settings/gmail?gmail_error=" + UriUtils.encode(error, StandardCharsets.UTF_8));
+            response.sendRedirect("/settings/google/gmail?gmail_error=" + UriUtils.encode(error, StandardCharsets.UTF_8));
             return;
         }
 
@@ -87,7 +87,7 @@ public class GmailOAuthController {
 
             String refreshToken = (String) tokenResponse.get("refresh_token");
             if (refreshToken == null) {
-                response.sendRedirect("/settings/gmail?gmail_error=no_refresh_token");
+                response.sendRedirect("/settings/google/gmail?gmail_error=no_refresh_token");
                 return;
             }
             String accessToken = (String) tokenResponse.get("access_token");
@@ -105,10 +105,10 @@ public class GmailOAuthController {
                 settingService.updateValue("gmail.sender-address", senderAddress);
             }
 
-            response.sendRedirect("/settings/gmail?gmail_connected=true");
+            response.sendRedirect("/settings/google/gmail?gmail_connected=true");
         } catch (Exception e) {
             log.error("Gmail OAuth callback failed", e);
-            response.sendRedirect("/settings/gmail?gmail_error=connect_failed");
+            response.sendRedirect("/settings/google/gmail?gmail_error=connect_failed");
         }
     }
 
